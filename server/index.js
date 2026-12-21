@@ -7,12 +7,14 @@ import { dirname, join, resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from './db.js';
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
-import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules, setGiftIllustrativeRate, giftIllustrationRules, saveGiftIllustrationRules } from './live-store.js';
+import { liveSettings, liveStats, liveEvents, liveRoundEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules, setGiftIllustrativeRate, giftIllustrationRules, saveGiftIllustrationRules } from './live-store.js';
 import { createTikTokService } from './tiktok-service.js';
 import { chatSnapshot, controlChatRound, expireChatRound, cancelChatRound, suspendChatOnStartup, chatConfig, saveChatConfig } from './live-chat-auction.js';
+import { programSnapshot, saveProgramQueue, saveProgramConfig, controlLiveProgram, tickLiveProgram, suspendProgramOnStartup } from './live-program.js';
 
 bootstrap();
 suspendChatOnStartup();
+suspendProgramOnStartup();
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({limit:'32kb'}));
@@ -170,8 +172,9 @@ const livePublic=(mode='real')=>{
   const s=liveSettings(),status=tiktok.status();
   const product={product_id:s.product_id,product_name:s.product_name,product_image_url:s.product_image_url,product_retail_price_cents:s.product_retail_price_cents};
   if(mode==='demo')return {mode:'demo',settings:{...product,demo_phase:s.demo_phase,demo_running:s.demo_running,demo_ends_at:s.demo_ends_at,demo_remaining_ms:s.demo_remaining_ms,demo_price_cents:s.demo_price_cents,demo_seconds:s.demo_seconds,demo_round:s.demo_round},events:liveEvents(40,'demo'),leader:demoLeader(),stats:{demo_events:liveStats().demo_events},server_now:Date.now()};
-  const stats=liveStats();
-  return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,auction:chatSnapshot(),stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units,gift_illustrative_cents:stats.gift_illustrative_cents,gift_illustrative_cents_per_unit:stats.gift_illustrative_cents_per_unit},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
+  const stats=liveStats(),program=programSnapshot();
+  const events=program.enabled&&program.round_id&&['active','reveal','transition','paused','stopped'].includes(program.phase)?liveRoundEvents(program.round_id,40):liveEvents(40);
+  return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,auction:chatSnapshot(),program,stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units,gift_illustrative_cents:stats.gift_illustrative_cents,gift_illustrative_cents_per_unit:stats.gift_illustrative_cents_per_unit},events,ranking:liveRanking(),server_now:Date.now()};
 };
 app.get('/api/live/public',(req,res)=>res.set('Cache-Control','no-store').json(livePublic(req.query.mode==='demo'?'demo':'real')));
 app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),gift_illustration_rules:giftIllustrationRules(),chat_config:chatConfig(),products:liveProductList()}));
@@ -200,6 +203,8 @@ app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
   const increment=integer(Number(req.body?.demo_increment_cents),1,10000,'Incremento de demonstração');
   // Desconecta primeiro para evitar que eventos de outro perfil apareçam na mesma sessão.
   const prev=liveSettings();
+  const program=programSnapshot();
+  if(['active','reveal','transition','paused'].includes(program.phase)&&(raw!==prev.tiktok_username||productId!==prev.product_id))return res.status(409).json({error:'Pare a programação antes de mudar o perfil ou o produto ativo.'});
   if(raw!==prev.tiktok_username||productId!==prev.product_id)cancelChatRound();
   if(raw!==prev.tiktok_username)await tiktok.stop();
   configureLive({tiktok_username:raw,product_id:productId,demo_seconds:seconds,demo_increment_cents:increment});
@@ -208,6 +213,22 @@ app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
 }));
 app.post('/api/admin/live/connect',guard(true),withError((req,res)=>{throttle(req,8);res.json({status:tiktok.start()});}));
 app.post('/api/admin/live/disconnect',guard(true),withError(async(req,res)=>res.json({status:await tiktok.stop()})));
+app.put('/api/admin/live/program/queue',guard(true),withError((req,res)=>{
+  throttle(req,20);
+  const program=saveProgramQueue(req.body?.product_ids);
+  broadcastMessage({type:'live_state_updated'});res.json({program});
+}));
+app.put('/api/admin/live/program/config',guard(true),withError((req,res)=>{
+  throttle(req,20);
+  const program=saveProgramConfig(req.body||{});
+  broadcastMessage({type:'live_state_updated'});res.json({program});
+}));
+app.post('/api/admin/live/program/:action(start|pause|resume|skip|stop)',guard(true),withError((req,res)=>{
+  throttle(req,20);
+  const status=tiktok.status();
+  const program=controlLiveProgram(req.params.action,status.state==='connected'&&Boolean(status.room_id),status.room_id);
+  broadcastMessage({type:'live_state_updated'});res.json({program});
+}));
 app.put('/api/admin/live/auction/config',guard(true),withError((req,res)=>{
   throttle(req,30);
   const config=saveChatConfig(req.body||{});
@@ -215,6 +236,7 @@ app.put('/api/admin/live/auction/config',guard(true),withError((req,res)=>{
 }));
 app.post('/api/admin/live/auction/:action(start|pause|resume|cancel)',guard(true),withError((req,res)=>{
   throttle(req,30);
+  if(['active','reveal','transition','paused'].includes(programSnapshot().phase))return res.status(409).json({error:'Controle esta rodada pelo painel da programação.'});
   const auction=controlChatRound(req.params.action,req.body||{},tiktok.status().state==='connected'&&Boolean(tiktok.status().room_id));
   broadcastMessage({type:'live_state_updated'});res.json({auction});
 }));
@@ -272,7 +294,8 @@ setInterval(()=>{
   try {
     endExpiredAuctions().forEach(broadcast);
     const demoChanged=expireDemo(),chatChanged=expireChatRound();
-    if(demoChanged||chatChanged)broadcastMessage({type:'live_state_updated'});
+    const status=tiktok.status(),programChanged=tickLiveProgram(status.state==='connected'&&Boolean(status.room_id));
+    if(demoChanged||chatChanged||programChanged)broadcastMessage({type:'live_state_updated'});
     const now=Date.now();
     const list=db.prepare("SELECT * FROM auctions WHERE status='live' AND demo_mode=1 AND bot_enabled=1 AND bot_bids<bot_max_bids AND price_cents<bot_max_price_cents").all();
     for(const a of list) {
