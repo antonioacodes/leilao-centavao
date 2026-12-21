@@ -41,7 +41,7 @@ test('isolamento, deduplicação, reconexão, abertura, último lance e reset',(
     assert.equal(liveEvents(40,'demo').length,3);
     assert.equal(liveEvents().length,2);
     assert.equal(liveStats().gift_illustrative_cents,10);
-    assert.deepEqual(saveGiftIllustrationRules([{coins:1,value_cents:2},{coins:10,value_cents:17}]),[{coins:1,value_cents:2},{coins:10,value_cents:17}]);
+    assert.deepEqual(saveGiftIllustrationRules([{coins:1,value_cents:2,seconds:2},{coins:10,value_cents:17,seconds:3}]),[{coins:1,value_cents:2,seconds:2},{coins:10,value_cents:17,seconds:3}]);
     assert.equal(liveStats().gift_illustrative_cents,4);
     recordTikTokGift({...real,event_key:'room1:combo:1',gift_name:'Nome A',quantity:3,catalog_units:30});
     recordTikTokGift({...real,event_key:'room1:other:1',gift_name:'Nome B',quantity:1,catalog_units:10});

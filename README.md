@@ -51,59 +51,47 @@ Os robôs são usados para teste funcional, nunca para criar falsa sensação de
 
 React + Vite + CSS responsivo, Node.js + Express + WebSocket (`ws`) e SQLite (`better-sqlite3`).
 
-## Central TikTok LIVE — escuta de presentes, painel e overlay
+## Central TikTok LIVE — presentes acionam o placar ilustrativo
 
-**Rotas:** `/admin/live` (painel), `/live` (overlay real 9:16 para OBS / TikTok LIVE Studio) e `/live?mode=demo` (demonstração explicitamente identificada).
+**Endereços:** `/admin/live` (configuração) e `/live` (overlay 9:16 para OBS/TikTok LIVE Studio).
 
-**IMPORTANTE — separação obrigatória:** o conector observa presentes reais como eventos informativos. Esses presentes **não compram lances**, não alteram relógios, não modificam preços e não determinam vencedores. Um simulador **gratuito, explicitamente identificado** possui seu próprio cronômetro e placar fictício. Não há compra de fichas, sorteio ou entrega de produtos por presentes.
+O conector recebe eventos de **presentes reais**, registra a identidade e o custo em moedas do catálogo e atualiza automaticamente o **valor ilustrativo** e o **cronômetro** da rodada. Não é necessário digitar `!lance`: o serviço deixou de escutar comentários para disparar interações. **Este mecanismo é exclusivamente visual, não arremata, vende, entrega nem atribui produto a ninguém.** A imagem do produto no overlay é ilustrativa.
 
-### Funcionalidades
+### Funcionamento
 
-- Conecta a um perfil `@usuario` que **já esteja fazendo LIVE**; recebe nome/`@handle`, avatar, presente, quantidade e horário.
-- Histórico persistente em SQLite, proteção por chave única contra replay do mesmo presente; combos são contabilizados após o evento final (`repeatEnd`) para evitar duplicação.
-- Status de conexão, reconexão exponencial até 60 segundos, envio por WebSocket para overlay e painel e fallback por atualização periódica.
-- Abertura de cinco minutos por sala real, sem aceleração por presentes; cronômetro persistente de demonstração, com regras próprias e eventos isolados. O simulador utiliza participantes genéricos; nenhum dado real pode ser reenviado como evento fictício.
-- Produto reutilizado do cadastro existente, upload de imagem JPG/PNG/WEBP até 3 MB e exportação CSV autenticada.
-- A identidade e os dados reais dos participantes aparecem nos históricos de presentes observados e comentários explícitos de lance gratuito, separados dos testes.
+1. No painel, selecione o produto e o @perfil TikTok e salve as configurações. Ao conectar a uma sala nova, o início automático (habilitado por padrão) cria uma abertura de **5 minutos**. Reconectar à mesma sala não inicia outra rodada.
+2. Na tabela **Regras por moedas**, defina para cada custo **unitário** do presente: a quantidade de moedas, o incremento do valor ilustrativo em centavos e os segundos por unidade. A identificação é **por moedas, não pelo nome**. Exemplo: 5 moedas → 7 centavos e 3 segundos; combo de 2 unidades → 14 centavos e 6 segundos.
+3. Durante a abertura, os presentes encurtam a contagem segundo os segundos da regra. Se reduzirem a contagem a zero, começa imediatamente a rodada, com a duração inicial configurada.
+4. Durante a rodada, os presentes **somam** os centavos configurados ao valor ilustrativo e **estendem** o relógio pelos segundos configurados, sem ultrapassar **5 minutos restantes**. O painel mostra o último remetente que participou da rodada, sem declaração de ganhador.
+5. Presentes sem regra específica usam a taxa padrão de centavos por moeda e **1 segundo por unidade**. Se o custo de catálogo for desconhecido ou zero, o presente é exibido no histórico mas não altera a dinâmica.
+6. Presentes em sequência (streak/combo) são contabilizados no evento final para evitar repetição. O sistema usa chave única por evento e transação do SQLite para atualizar histórico e relógio juntos. A conexão WebSocket atualiza o overlay; a página também consulta periodicamente o servidor.
+7. Ao perder a conexão ou reiniciar o processo, a rodada é pausada para evitar extensão descontrolada e precisa ser retomada pelo painel. Quando o cronômetro chega a zero, a rodada visual termina **sem adjudicação de bem ou prêmio**.
 
-### Instalação no servidor CloudPanel / PM2
+A conversão em reais é **manual e ilustrativa**; moedas de catálogo não são receita líquida do TikTok. As regras alteradas durante uma rodada valem para os **eventos novos**, sem recalcular o placar passado. O somatório informativo de todos os presentes da sala é calculado separadamente.
+
+A seção `/live?mode=demo` permanece um simulador isolado, sem participar da rodada real. Os robôs do sistema antigo só existem em simulações identificadas e nunca participam desta integração de presentes.
+
+### Publicar no CloudPanel / PM2
+
+Faça backup do banco de dados antes de atualizar. A migração SQLite adiciona colunas e **não apaga** dados existentes.
 
 ```bash
 cd /home/acodes-leilao/htdocs/leilao.acodes.pro
-# Confirme estar na branch feat/mobile-cent-auction-mvp
-# Faça backup do banco de dados antes da atualização.
-git pull origin feat/mobile-cent-auction-mvp
+git pull --ff-only origin feat/mobile-cent-auction-mvp
 npm install
+npm test
 npm run build
 NODE_ENV=production pm2 restart leilao-centavao --update-env
 pm2 save
 ```
 
-Mantenha `PORT=3015` no `.env` conforme seu servidor e `DATABASE_PATH=./data/auction.db`; os uploads são persistidos em `UPLOAD_DIR=./data/uploads` (incluído no `.gitignore` via `data/`). O Node carrega `.env` por `dotenv/config`. Para reconectar ao mesmo perfil após reinícios, adicione `TIKTOK_AUTO_CONNECT=1` ao `.env` (o padrão é **0**, conexão somente manual). Opcionalmente defina `TIKTOK_EULER_API_KEY` para o serviço de assinatura do conector, se necessário; nunca exponha a chave no frontend. Não use credenciais/cookies da conta TikTok nesse protótipo.
+Verifique `DATABASE_PATH`, `PORT=3015` e o proxy Nginx para `/ws`. Configure `TIKTOK_AUTO_CONNECT=1` no `.env` apenas se desejar reconexão automática na inicialização. O conector `tiktok-live-connector` é **não oficial**, pode perder eventos ou mudar sem aviso e não oferece garantia de apuração financeira. A plataforma e a legislação brasileira podem restringir o uso de presentes pagos em leilões ou premiações; a integração visual não substitui um recurso oficial de venda por leilão.
 
-Na configuração do CloudPanel, mantenha Nginx fazendo proxy para `127.0.0.1:3015`, inclusive as conexões WebSocket `/ws` (`Upgrade` e `Connection`). A rota `/live` é uma **página HTML**, não um WebSocket. Em ambiente de desenvolvimento, o Vite faz proxy de `/api` e `/ws`.
-
-Após atualizar:
-1. Abra `/admin/live`, selecione ou cadastre um produto (nome, foto, preço de referência opcional).
-2. Digite o perfil TikTok e clique em **Salvar e conectar**. Mesmo sem LIVE ativa, o conector tenta novamente automaticamente.
-3. Adicione `/live` como fonte de navegador com resolução **1080×1920**. O fundo natalino, a imagem HERO com degradê, a neve nas bordas dos painéis e o histórico cabem neste quadro. Para som use `/live?sound=1`; alguns navegadores/Live Studio exigem interação ou acesso ao áudio da fonte. Use `&controls=1` para exibir o botão de som durante ensaio.
-4. Na seção **Lances gratuitos na LIVE**, informe o valor inicial e incremento em centavos (1 = R$ 0,01), tempo inicial/acréscimo e limite de lances. Salve a configuração e mantenha **Iniciar automaticamente ao conectar uma nova LIVE** ativado (padrão). Uma nova sala identificada inicia uma única rodada automaticamente se houver produto selecionado. Também é possível clicar em **Iniciar rodada** manualmente. Uma rodada pausada, encerrada ou cancelada da mesma sala não é reiniciada por reconexão. O cronômetro de abertura aguarda o fim dos cinco minutos contados da primeira conexão da sala, caso ainda esteja dentro dessa janela. Se a abertura já tiver terminado, começa a fase de lances diretamente. Informe no chat que o comando `!lance` registra uma oferta indicativa gratuita e não vinculante, sem cobrança ou prêmio automático. O overlay real passa a mostrar valor em R$, relógio, nome/foto do último participante e histórico combinado com presentes informativos. Só comentários únicos com ID verificável são aceitos; cada usuário tem intervalo mínimo de três segundos. O incremento estende o prazo até cinco minutos restantes e o limite de lances encerra a rodada. Se a conexão cair ou o servidor reiniciar, a rodada pausa e exige retomada manual. Presentes não alteram nenhum desses valores ou relógios. O painel também permite configurar centavos ilustrativos por unidade de catálogo (padrão 1); também permite regras opcionais por valor unitário do presente em moedas (sem nome), aplicadas a cada unidade de um combo; os valores sem regra usam a taxa padrão. O overlay real mostra, em um bloco separado, o total convertido dos presentes da sala. É uma conversão manual informativa, não o valor pago ou a receita líquida do TikTok, e nunca altera a oferta, o cronômetro ou a liderança. O histórico de presentes e os maiores presentes permanecem por sala; o CSV de presentes continua preservando eventos anteriores.
-5. Para testar uma rodada separada abra `/live?mode=demo`. Configure os presentes virtuais (moedas de catálogo ilustrativas, centavos por unidade e segundos de redução), salve a tabela, inicie a demonstração e pressione **Enviar presente de demonstração** com um participante genérico. Na abertura o presente reduz o tempo; após a abertura, o valor fictício aumenta pelo incremento configurado e o prazo recebe os segundos configurados uma vez por evento aceito (até 5 minutos restantes). O último evento assume a liderança, mesmo se o incremento for menor que o anterior. Não há prêmio. O overlay demonstração exibe o total em R$ e o incremento por evento; o overlay real possui sua própria rodada de ofertas gratuitas por comentário, sem vínculo com presentes. Ao atualizar de uma versão anterior, zere uma rodada antiga para iniciar a nova acumulação a partir de R$ 0,00. Pausar preserva o tempo e resetar inicia um histórico limpo.
-6. A migração do SQLite é aditiva; não apague `data/auction.db` nem `data/uploads`. Sessões anteriores à migração permanecem no CSV, mas não aparecem como eventos da nova sala. Faça backup do banco antes da atualização.
-
-### Compatibilidade e riscos
-
-A biblioteca `tiktok-live-connector` versão `^2.6.0` é **não oficial** e depende de infraestrutura de terceiros. O próprio mantenedor afirma que a API de engenharia reversa não oferece garantias de produção. Ela pode falhar, sofrer limitação ou mudar sem aviso. Consulte a **licença AGPL-3.0** do conector e suas obrigações caso ofereça um serviço de rede. Não há garantia de conexão permanente nem de entrega exatamente uma vez de eventos da plataforma. Os valores de catálogo (`catalog_units`) **não equivalem a reais recebidos**. Não use esses eventos para apuração financeira ou adjudicação de bens.
-
-**Política do TikTok Shop:** a política de dezembro de 2026 proíbe que pessoas paguem por uma chance de ganhar um prêmio e exige que leilões em LIVE usem o recurso oficial LIVE Auction. A integração externa aqui fornecida não substitui esse recurso nem é um sistema de venda/leilão homologado.
-
-### Diagnóstico e testes
+### Verificações
 
 ```bash
-npm test
 curl -sS http://127.0.0.1:3015/api/health
 pm2 logs leilao-centavao --lines 80
 ```
 
-Os testes verificam também as regras da abertura, a deduplicação no SQLite, acumulação, extensão limitada, liderança do último lance menor, pausa, reset, preservação do relógio real, separação dos canais, identidade, deduplicação e pausa de lances por comentário; testes de conexão com TikTok e ensaios de longa duração dependem de uma LIVE real e **não** estão automatizados.
-
+O teste `server/live-gift-interaction.test.js` cobre regras por moedas, combos, abertura acelerada, extensão do relógio, deduplicação, último participante, isolamento entre salas e pausa. A recepção ao vivo de eventos da plataforma exige teste manual com uma LIVE real.
