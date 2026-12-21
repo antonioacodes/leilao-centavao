@@ -71,6 +71,20 @@ A conversão em reais é **manual e ilustrativa**; moedas de catálogo não são
 
 A seção `/live?mode=demo` permanece um simulador isolado, sem participar da rodada real. Os robôs do sistema antigo só existem em simulações identificadas e nunca participam desta integração de presentes.
 
+### Programação contínua de produtos
+
+A nova seção **Programação automática da LIVE** em `/admin/live` permite criar uma fila de até 50 produtos cadastrados, arrastar para reordenar ou usar os botões de subir/descer (também acessíveis no celular), adicionar e retirar produtos, salvar a ordem e habilitar repetição da fila.
+
+**Como configurar:** cadastre os produtos, adicione-os à fila e salve a ordem; depois ative a programação, configure os tempos (padrões: **300 segundos de apresentação**, **15 segundos de encerramento** e **3 segundos de transição**) e salve a automação. Mantenha a opção de início automático da LIVE ativada. Em uma nova sala TikTok a primeira rodada inicia automaticamente; quando a sala já está conectada, clique em **Iniciar**. A duração inicial da fase com presentes continua configurável em **Rodada visual por presentes TikTok**.
+
+**Fluxo:** apresentação do produto (presentes podem reduzir a contagem), rodada com preço e relógio ilustrativos (presentes configurados), tela de encerramento destacando o **último participante** com nome, avatar, produto, valor e confetes; depois transição visual para o próximo item e novo ciclo. A tela final não declara vencedor de produto nem transfere ou promete prêmio. Se a fila não estiver em repetição, a programação para após o último item.
+
+Os botões **Pausar, Retomar, Pular e Parar** controlam a playlist inteira. É possível editar a ordem enquanto a rodada está no ar; o próximo item segue a fila atualizada. O processamento é persistido no SQLite e controlado pelo servidor, portanto não depende de manter o navegador/painel aberto. Após perda de conexão ou reinício do servidor, a programação fica pausada e deve ser retomada manualmente; a reconexão à mesma sala não zera o cronômetro nem reinicia a fila. Uma nova sala permite iniciar uma nova programação.
+
+O histórico de presentes exibido no overlay ativo é separado **por rodada**; o total de presentes da transmissão continua acumulado pela sala. Presentes enviados durante a tela de encerramento/transição são mantidos no histórico geral, mas não afetam a rodada encerrada nem a seguinte.
+
+**Endpoints administrativos (autenticados):** `PUT /api/admin/live/program/queue` com `{ "product_ids": [1,2,3] }`, `PUT /api/admin/live/program/config` com os campos `enabled`, `repeat_queue`, `opening_seconds`, `reveal_seconds`, `transition_seconds`; e `POST /api/admin/live/program/start|pause|resume|skip|stop`. A API pública `/api/live/public` inclui `program` com fase atual, fila, produto atual e próximo.
+
 ### Publicar no CloudPanel / PM2
 
 Faça backup do banco de dados antes de atualizar. A migração SQLite adiciona colunas e **não apaga** dados existentes.
@@ -94,4 +108,4 @@ curl -sS http://127.0.0.1:3015/api/health
 pm2 logs leilao-centavao --lines 80
 ```
 
-O teste `server/live-gift-interaction.test.js` cobre regras por moedas, combos, abertura acelerada, extensão do relógio, deduplicação, último participante, isolamento entre salas e pausa. A recepção ao vivo de eventos da plataforma exige teste manual com uma LIVE real.
+O teste `server/live-gift-interaction.test.js` cobre presentes e regras por moedas. O teste `server/live-program.test.js` cobre fila, alternância de produto, encerramento, repetição, pausa e avanço. GitHub Actions executa os testes e o build em cada push da branch. A recepção ao vivo de eventos da plataforma exige teste manual com uma LIVE real.
