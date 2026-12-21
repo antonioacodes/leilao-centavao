@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { recordTikTokGift, liveSettings, startLiveRoom } from './live-store.js';
 
 import { recordGiftInteraction, pauseChatRound, startChatRoundOnConnect } from './live-chat-auction.js';
+import { startProgramOnConnect } from './live-program.js';
 
 // Presentes únicos atualizam a dinâmica visual ilustrativa e o relógio da LIVE.
 // Não são compra, arremate nem direito a produto; demo e leilões pagos são isolados.
@@ -71,7 +72,7 @@ export function createTikTokService(emit) {
       const roomId=String(room?.roomId||instance.roomId||'');
       startLiveRoom(roomId||('profile:'+handle));
       if(roomId){
-        try{startChatRoundOnConnect(roomId);}catch(e){console.error('[TikTok] falha na abertura automática:',e.message);}
+        try{if(!startProgramOnConnect(roomId))startChatRoundOnConnect(roomId);}catch(e){console.error('[TikTok] falha na abertura automática:',e.message);}
       }
       set({state:'connected',room_id:roomId,error:'',next_retry_at:null});
     }catch(e){
