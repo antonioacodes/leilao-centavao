@@ -36,7 +36,7 @@ function ProductImage({src,alt}){return src?<img className="stream-product-image
 function StreamHistory({events,limit=7}){
   return <div className="stream-history-list">{events.slice(0,limit).map(e=><div className="stream-event" key={e.id}>
     <Avatar event={e} size="small"/>
-    <div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.gift_name} ×{e.quantity} · {relative(e.created_at)}</span></div>
+    <div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.gift_name} ×{e.quantity} · {relative(e.created_at)}{e.source==='demo'&&e.demo_price_cents!=null?` · ${brl(e.demo_price_cents)}`:''}</span></div>
     <b className={`stream-event-tag ${e.source==='demo'?'tag-demo':''}`}>{e.source==='demo'?'TESTE':'TIKTOK'}</b>
   </div>)}{!events.length&&<p className="stream-empty">Nenhum evento recebido ainda.</p>}</div>;
 }
@@ -47,20 +47,21 @@ export function StreamCanvas({data,preview=false}){
   const status=data?.status||{};
   const events=data?.events||[];
   const latest=events.find(x=>x.source==='tiktok');
+  const ranking=events.filter(x=>x.source==='tiktok').sort((a,b)=>(b.catalog_units||0)-(a.catalog_units||0)).slice(0,3);
   const latestDemo=events.find(x=>x.source==='demo');
   const remaining=s.demo_running&&s.demo_ends_at?Math.max(0,s.demo_ends_at-now):0;
   return <div className={`stream-canvas ${preview?'stream-preview':''}`}>
-    <div className="stream-canvas-glow"/>
+    <div className="stream-canvas-glow"/><div className="holiday-snow" aria-hidden="true">{Array.from({length:12},(_,i)=><i key={i} style={{left:`${i*9}%`,animationDelay:`-${i*1.3}s`}}>❄</i>)}</div>
     <header className="stream-canvas-head"><span className="stream-brand"><Sparkles size={17} fill="currentColor"/> CENTAVÃO LIVE</span><span className={`stream-pill ${status.state==='connected'?'is-online':''}`}><i/> {status.state==='connected'?'TIKTOK ONLINE':'AGUARDANDO LIVE'}</span></header>
-    <div className="stream-product-card"><span className="stream-product-chip">VITRINE · TRANSMISSÃO</span><ProductImage src={s.product_image_url} alt={s.product_name}/></div>
+    <div className="stream-product-card"><ProductImage src={s.product_image_url} alt={s.product_name}/></div>
     <h1 className="stream-product-title">{s.product_name||'Configure seu produto no painel'}</h1>
-    <p className="stream-reference">Produto em exibição {s.product_retail_price_cents!=null&&<>· referência: {brl(s.product_retail_price_cents)}</>}</p>
-    <section className="stream-demo-box"><div className="stream-demo-top"><span>SIMULAÇÃO GRATUITA</span><ShieldCheck size={18}/></div><strong className="stream-demo-price">{brl(s.demo_price_cents)}</strong><small>Valor fictício: presentes reais não alteram este placar.</small></section>
-    <section className="stream-clock"><div><span>CRONÔMETRO DE TESTE</span><strong>{time(remaining)}</strong></div><div className="stream-clock-track"><i key={`${s.demo_ends_at}-${s.demo_running}`} style={{animationDuration:`${s.demo_seconds||15}s`,animationPlayState:s.demo_running?'running':'paused'}}/></div></section>
-    {latestDemo&&<div className="stream-last-demo"><Avatar event={latestDemo}/><span><small>ÚLTIMO EVENTO DE TESTE</small><strong>{latestDemo.viewer_name}</strong></span><b>{brl(latestDemo.demo_price_cents)}</b></div>}
+    <p className="stream-reference">{s.product_retail_price_cents!=null&&<>Valor de referência: {brl(s.product_retail_price_cents)}</>}</p>
+    <section className="stream-demo-box"><div className="stream-demo-top"><span>PLACAR DE DEMONSTRAÇÃO</span><ShieldCheck size={18}/></div><strong className="stream-demo-price">{brl(s.demo_price_cents)}</strong></section>
+    <section className="stream-clock"><div><span>TEMPO DA DEMONSTRAÇÃO</span><strong>{time(remaining)}</strong></div><div className="stream-clock-track"><i key={`${s.demo_ends_at}-${s.demo_running}`} style={{animationDuration:`${s.demo_seconds||15}s`,animationPlayState:s.demo_running?'running':'paused'}}/></div></section>
+    {latestDemo&&<div className="stream-last-demo"><Avatar event={latestDemo}/><span><small>ÚLTIMO EVENTO DE TESTE</small><strong key={latestDemo.id} className="holiday-pop">{latestDemo.viewer_name} lidera a demonstração!</strong></span><b>{brl(latestDemo.demo_price_cents)}</b></div>}
     <section className="stream-gifts"><div className="stream-section-title"><span><Gift size={17}/> PRESENTES RECEBIDOS NA LIVE</span><small>{data?.stats?.gifts||0} presentes</small></div>
-      {latest?<div className="stream-top-gift"><Avatar event={latest}/><div><strong>{latest.viewer_name}</strong><p>Enviou {latest.gift_name} ×{latest.quantity}</p><small>@{latest.viewer_handle}</small></div><Gift size={25}/></div>:<p className="stream-empty">Conecte uma LIVE para visualizar os presentes.</p>}
-      <StreamHistory events={events} limit={4}/>
+      <StreamHistory events={events} limit={6}/>
+      {ranking.length>0&&<div className="holiday-ranking"><strong>🏆 Maiores presentes recentes</strong>{ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} ×{e.quantity}</b></div>)}</div>}
     </section>
     <footer className="stream-footer"><ShieldCheck size={14}/> Os presentes não compram lances, chances ou prêmios. Teste sem valor financeiro.</footer>
   </div>;
