@@ -31,6 +31,7 @@ export function saveProgramQueue(productIds){
    throw error('A fila aceita até 50 produtos cadastrados, sem repetições.');
  const rows=productIds.length?db.prepare('SELECT id FROM products WHERE id IN ('+productIds.map(()=>'?').join(',')+')').all(...productIds):[];
  if(rows.length!==productIds.length)throw error('A fila contém um produto inexistente.');
+ if(!productIds.length&&row().enabled)throw error('Desative a programação antes de esvaziar a fila.');
  return db.transaction(()=>{
   db.prepare('DELETE FROM live_program_items').run();
   const put=db.prepare('INSERT INTO live_program_items(product_id,position) VALUES (?,?)');
