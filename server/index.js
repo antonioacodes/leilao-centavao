@@ -9,8 +9,10 @@ import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from 
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
 import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules } from './live-store.js';
 import { createTikTokService } from './tiktok-service.js';
+import { chatSnapshot, controlChatRound, expireChatRound, cancelChatRound, suspendChatOnStartup } from './live-chat-auction.js';
 
 bootstrap();
+suspendChatOnStartup();
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({limit:'32kb'}));
@@ -160,7 +162,7 @@ app.post('/api/admin/auctions/:id/cancel',guard(true),withError((req,res)=>{
   broadcast(id);res.json({auction:getAuction(id)});
 }));
 // Central da transmissão: presentes reais são mostrados apenas como eventos.
-// Nenhum evento TikTok altera o vencedor, o cronômetro ou lances de leilão.
+// Apenas comentários com !lance são aceitos no placar de lances gratuitos; presentes não o alteram.
 const uploadDir=resolve(process.env.UPLOAD_DIR||'./data/uploads');
 mkdirSync(uploadDir,{recursive:true});
 app.use('/uploads',express.static(uploadDir,{dotfiles:'deny',index:false,maxAge:'1d'}));
@@ -169,7 +171,7 @@ const livePublic=(mode='real')=>{
   const product={product_id:s.product_id,product_name:s.product_name,product_image_url:s.product_image_url,product_retail_price_cents:s.product_retail_price_cents};
   if(mode==='demo')return {mode:'demo',settings:{...product,demo_phase:s.demo_phase,demo_running:s.demo_running,demo_ends_at:s.demo_ends_at,demo_remaining_ms:s.demo_remaining_ms,demo_price_cents:s.demo_price_cents,demo_seconds:s.demo_seconds,demo_round:s.demo_round},events:liveEvents(40,'demo'),leader:demoLeader(),stats:{demo_events:liveStats().demo_events},server_now:Date.now()};
   const stats=liveStats();
-  return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
+  return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,auction:chatSnapshot(),stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
 };
 app.get('/api/live/public',(req,res)=>res.set('Cache-Control','no-store').json(livePublic(req.query.mode==='demo'?'demo':'real')));
 app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),products:liveProductList()}));
@@ -187,13 +189,20 @@ app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
   const seconds=integer(Number(req.body?.demo_seconds),5,180,'Cronômetro');
   const increment=integer(Number(req.body?.demo_increment_cents),1,10000,'Incremento de demonstração');
   // Desconecta primeiro para evitar que eventos de outro perfil apareçam na mesma sessão.
-  if(raw!==liveSettings().tiktok_username)await tiktok.stop();
+  const prev=liveSettings();
+  if(raw!==prev.tiktok_username||productId!==prev.product_id)cancelChatRound();
+  if(raw!==prev.tiktok_username)await tiktok.stop();
   configureLive({tiktok_username:raw,product_id:productId,demo_seconds:seconds,demo_increment_cents:increment});
   broadcastMessage({type:'live_state_updated'});
   res.json(livePublic());
 }));
 app.post('/api/admin/live/connect',guard(true),withError((req,res)=>{throttle(req,8);res.json({status:tiktok.start()});}));
 app.post('/api/admin/live/disconnect',guard(true),withError(async(req,res)=>res.json({status:await tiktok.stop()})));
+app.post('/api/admin/live/auction/:action(start|pause|resume|cancel)',guard(true),withError((req,res)=>{
+  throttle(req,30);
+  const auction=controlChatRound(req.params.action,req.body||{},tiktok.status().state==='connected'&&Boolean(tiktok.status().room_id));
+  broadcastMessage({type:'live_state_updated'});res.json({auction});
+}));
 app.post('/api/admin/live/demo/:action(start|pause|reset)',guard(true),withError((req,res)=>{
   const action=String(req.params.action);
   if(!['start','pause','reset'].includes(action))return res.status(400).json({error:'Ação inválida.'});
@@ -247,7 +256,8 @@ const lastBotTick=new Map();
 setInterval(()=>{
   try {
     endExpiredAuctions().forEach(broadcast);
-    if(expireDemo())broadcastMessage({type:'live_state_updated'});
+    const demoChanged=expireDemo(),chatChanged=expireChatRound();
+    if(demoChanged||chatChanged)broadcastMessage({type:'live_state_updated'});
     const now=Date.now();
     const list=db.prepare("SELECT * FROM auctions WHERE status='live' AND demo_mode=1 AND bot_enabled=1 AND bot_bids<bot_max_bids AND price_cents<bot_max_price_cents").all();
     for(const a of list) {

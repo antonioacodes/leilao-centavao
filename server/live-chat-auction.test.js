@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const dir=mkdtempSync(join(tmpdir(),'cent-live-chat-'));
+process.env.DATABASE_PATH=join(dir,'test.db');
+const {db}=await import('./db.js');
+const {liveSettings,startLiveRoom,configureLive,recordTikTokGift,updateDemo,addDemoGift}=await import('./live-store.js');
+const {chatSnapshot,controlChatRound,recordChatBid,suspendChatOnStartup,expireChatRound}=await import('./live-chat-auction.js');
+const {normalizeChatBid}=await import('./tiktok-events.js');
+const raw=(id,user='u1',comment='!lance')=>({comment,common:{msgId:id},user:{userId:user,uniqueId:user,nickname:'Pessoa '+user,profilePictureUrl:'https://example.test/a.jpg'}});
+const config={initial_cents:0,increment_cents:1,seconds:15,max_bids:3};
+test('normaliza apenas comando explícito de chat com ID estável',()=>{
+ const event=normalizeChatBid(raw('100'),'room1');
+ assert.equal(event.command,'!lance');
+ assert.equal(event.viewer_name,'Pessoa u1');
+ assert.equal(event.avatar_url,'https://example.test/a.jpg');
+ assert.equal(event.event_key,normalizeChatBid(raw('100'),'room1').event_key);
+ assert.notEqual(event.event_key,normalizeChatBid(raw('100'),'room2').event_key);
+ assert.equal(normalizeChatBid(raw('100','u1','lance'),'room1'),null);
+ assert.equal(normalizeChatBid(raw('100','u1','!lance 100'),'room1'),null);
+ assert.equal(normalizeChatBid({...raw('100'),common:{}},'room1'),null);
+});
+test('rodada gratuita: abertura, incremento, prazo, deduplicação, isolamento, pausa e limite',()=>{
+ try {
+  const prod=Number(db.prepare("INSERT INTO products(name,created_at) VALUES ('Produto',?)").run(Date.now()).lastInsertRowid);
+  configureLive({tiktok_username:'teste',product_id:prod,demo_seconds:15,demo_increment_cents:1});
+  startLiveRoom('room1');
+  const now=Date.now();
+  assert.throws(()=>controlChatRound('start',config,false,now),{status:409});
+  assert.equal(controlChatRound('start',config,true,now).phase,'opening');
+  const opening=liveSettings().live_open_at;
+  assert.equal(recordChatBid(normalizeChatBid(raw('100'),'room1'),opening-1),null);
+  assert.equal(expireChatRound(opening),true);
+  const first=recordChatBid(normalizeChatBid(raw('101'),'room1'),opening+1000);
+  assert.ok(first);
+  assert.equal(chatSnapshot(opening+1000).price_cents,1);
+  assert.equal(chatSnapshot(opening+1000).ends_at,opening+30000);
+  assert.equal(recordChatBid(normalizeChatBid(raw('101'),'room1'),opening+4000),null);
+  assert.equal(recordChatBid(normalizeChatBid(raw('102'),'room1'),opening+2000),null);
+  assert.equal(recordChatBid(normalizeChatBid(raw('103','u3'),'wrong-room'),opening+2000),null);
+  // Gift and demo do not mutate live chat auction, even when same viewer or units are received.
+  const gift={event_key:'gift1',viewer_id:'u1',viewer_handle:'u1',viewer_name:'Pessoa u1',avatar_url:'',gift_id:'g',gift_name:'Rosa',quantity:1,catalog_units:700};
+  recordTikTokGift(gift);
+  assert.equal(recordChatBid({...gift,source:'tiktok',command:'!lance'},opening+2000),null);
+  updateDemo('start');addDemoGift({participant:'a',ruleId:4,quantity:5});addDemoGift({participant:'a',ruleId:4,quantity:1});
+  assert.equal(chatSnapshot(opening+2000).price_cents,1);
+  const second=recordChatBid(normalizeChatBid(raw('104','u2'),'room1'),opening+2000);
+  assert.ok(second);assert.equal(chatSnapshot(opening+2000).leader.viewer_name,'Pessoa u2');
+  controlChatRound('pause',{},true,opening+3000);
+  assert.equal(chatSnapshot(opening+5000).phase,'paused');
+  assert.equal(recordChatBid(normalizeChatBid(raw('105','u3'),'room1'),opening+5000),null);
+  assert.throws(()=>controlChatRound('resume',{},false,opening+5000),{status:409});
+  controlChatRound('resume',{},true,opening+5000);
+  assert.ok(recordChatBid(normalizeChatBid(raw('106','u3'),'room1'),opening+6000));
+  assert.equal(chatSnapshot(opening+6000).phase,'ended');
+  assert.equal(chatSnapshot(opening+6000).price_cents,3);
+  assert.equal(chatSnapshot(opening+6000).leader.viewer_name,'Pessoa u3');
+  assert.equal(recordChatBid(normalizeChatBid(raw('107','u4'),'room1'),opening+7000),null);
+  controlChatRound('start',config,true,opening+8000);
+  suspendChatOnStartup();assert.equal(chatSnapshot(opening+8000).phase,'paused');
+  startLiveRoom('room2');assert.equal(chatSnapshot(opening+8000).phase,'idle');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});

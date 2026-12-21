@@ -73,14 +73,20 @@ export function StreamCanvas({data,preview=false,sound=false}){
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(t);},[]);
   const s=data?.settings||{},status=data?.status||{},demo=data?.mode==='demo',events=data?.events||[];
-  const latest=events[0],leader=data?.leader,online=status.state==='connected';
+  const online=status.state==='connected',auction=data?.auction||{phase:'idle',price_cents:0,bid_count:0,bids:[]};
+  const latest=events[0],leader=demo?data?.leader:auction.leader;
   useGiftSound(latest,sound&&!preview);
+  useGiftSound(!demo&&leader?{id:leader.id}:null,sound&&!preview);
   const serverNow=now+((data?.server_now||now)-(data?.received_at||data?.server_now||now));
-  const end=demo?s.demo_ends_at:s.live_open_at;
-  const remaining=!demo&&!online?0:demo&&!s.demo_running?(s.demo_remaining_ms||0):Math.max(0,(end||0)-serverNow);
-  const phase=demo?s.demo_phase:'opening';
-  const duration=demo&&phase==='bidding'?Math.max((s.demo_seconds||15)*1000,leader&&end?end-leader.created_at:0,remaining):300000;
-  const clockLabel=demo?({idle:'Rodada pronta',opening:'Abertura',bidding:'Tempo restante',ended:'Rodada encerrada'}[phase]||'Rodada pronta'):(online?(remaining>0?'A LIVE começa em':'Transmissão em andamento'):'Aguardando conexão');
+  const phase=demo?s.demo_phase:auction.phase;
+  const end=demo?s.demo_ends_at:auction.ends_at;
+  const remaining=demo&&!s.demo_running?(s.demo_remaining_ms||0):!demo&&phase==='paused'?(auction.remaining_ms||0):Math.max(0,(end||0)-serverNow);
+  const seconds=demo?s.demo_seconds:auction.seconds;
+  const duration=phase==='bidding'?Math.max((seconds||15)*1000,leader&&end?end-leader.created_at:0,remaining):300000;
+  const clockLabel=({idle:'Aguardando início',opening:'Início em',bidding:'Tempo do lance',paused:'Rodada pausada',ended:'Rodada encerrada',cancelled:'Rodada cancelada'}[phase]||'Aguardando início');
+  const price=demo?s.demo_price_cents:auction.price_cents;
+  const canBid=!demo&&online&&phase==='bidding'&&remaining>0;
+  const realHistory=[...(auction.bids||[]).map(b=>({...b,kind:'bid'})),...events.map(e=>({...e,kind:'gift'}))].sort((a,b)=>b.created_at-a.created_at||b.id-a.id).slice(0,5);
   return <div className={'stream-canvas '+(preview?'stream-preview ':'')+(demo?'mode-demo':'mode-real')}>
     <div className="holiday-snow" aria-hidden="true">{Array.from({length:15},(_,i)=><i key={i} style={{left:((i*13)%100)+'%',animationDelay:(-i*1.1)+'s',animationDuration:(9+i%5)+'s'}}>❄</i>)}</div>
     <div className="stream-hero">
@@ -90,16 +96,24 @@ export function StreamCanvas({data,preview=false,sound=false}){
       <h1 className="stream-product-title">{s.product_name||'Selecione um produto'}</h1>
     </div>
     <div className="stream-content">
-      <div className="stream-clock snow-card">
-        <div><span>{clockLabel}{demo&&!s.demo_running&&['opening','bidding'].includes(phase)?' · pausada':''}</span><strong>{demo||remaining>0?time(remaining):online?'LIVE':'—'}</strong></div>
-        {(demo||remaining>0)&&<div className="stream-clock-track"><i style={{width:Math.min(100,100*remaining/duration)+'%'}}/></div>}
+      {demo?<><div className="stream-clock snow-card">
+        <div><span>{clockLabel}{!s.demo_running&&['opening','bidding'].includes(phase)?' · pausada':''}</span><strong>{time(remaining)}</strong></div>
+        <div className="stream-clock-track"><i style={{width:Math.min(100,100*remaining/duration)+'%'}}/></div>
       </div>
-      {demo&&<div className="stream-demo-box snow-card"><div><small>Valor atual · demonstração</small><strong className="stream-demo-price">{brl(s.demo_price_cents)}</strong></div><div className="stream-leader" key={leader?.id||'none'}>{leader?<strong>{leader.viewer_name} {phase==='ended'?'venceu a demonstração':'lidera a demonstração'}!</strong>:<span>{phase==='opening'?'Lances após a abertura':phase==='ended'?'Encerrada sem lances':'Aguardando primeiro lance'}</span>}</div></div>}
-      <section className="stream-gifts snow-card"><div className="stream-section-title"><span><Gift/> {demo?'Histórico da rodada':'Presentes recebidos'}</span><small>{units(demo?data?.stats?.demo_events:data?.stats?.gifts)}</small></div>
-        <History events={events} demo={demo} limit={demo?5:6}/>
+      <div className="stream-demo-box snow-card"><div><small>Valor atual · demonstração</small><strong className="stream-demo-price">{brl(price)}</strong></div><div className="stream-leader" key={leader?.id||'none'}>{leader?<strong>{leader.viewer_name} {phase==='ended'?'venceu a demonstração':'lidera a demonstração'}!</strong>:<span>{phase==='opening'?'Lances após a abertura':phase==='ended'?'Encerrada sem lances':'Aguardando primeiro lance'}</span>}</div></div></>:<section className="live-auction-card snow-card">
+        <div className="live-auction-metrics">
+          <div><small>VALOR DA OFERTA</small><strong className="live-auction-price">{brl(price)}</strong></div>
+          <div className="live-auction-timer"><small>{clockLabel}</small><strong>{time(remaining)}</strong></div>
+        </div>
+        <div className="stream-clock-track"><i style={{width:Math.min(100,100*remaining/duration)+'%'}}/></div>
+        <div className="live-auction-leader">{leader?<><Avatar event={leader}/><div><small>{phase==='cancelled'?'Rodada cancelada · último lance':phase==='ended'?'Última oferta registrada':'Último lance'}</small><strong>{leader.viewer_name}</strong></div><b>+{brl(leader.increment_cents)}</b></>:<span>{phase==='opening'?'Aguardando a abertura':phase==='ended'?'Encerrada sem lances':'Nenhum lance registrado'}</span>}</div>
+        <div className="live-auction-command">{canBid?<><strong>!lance</strong><span>Digite no chat · grátis</span></>:<span>{phase==='opening'?'Lances gratuitos após a abertura':phase==='paused'?'Aguardando retomada':phase==='ended'?'Ofertas encerradas':phase==='cancelled'?'Sem lances nesta rodada':'Aguardando início da rodada'}</span>}</div>
+      </section>}
+      <section className="stream-gifts snow-card"><div className="stream-section-title"><span><Gift/> {demo?'Histórico da rodada':'Lances e presentes'}</span><small>{demo?units(data?.stats?.demo_events):units(auction.bid_count)+' lances · '+units(data?.stats?.gifts)+' presentes'}</small></div>
+        {demo?<History events={events} demo limit={5}/>:<div className="stream-history-list">{realHistory.map(e=><div className="stream-event" key={e.kind+':'+e.id}><Avatar event={e}/><div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.kind==='bid'?'Lance gratuito · !lance':e.gift_name+' ×'+e.quantity+' · presente'}</span></div><div className="stream-event-value"><b>{e.kind==='bid'?brl(e.price_cents):units(e.catalog_units)}</b><small>{e.kind==='bid'?'+'+brl(e.increment_cents):'moedas'}</small></div></div>)}{!realHistory.length&&<p className="stream-empty">Aguardando lances e presentes da LIVE.</p>}</div>}
       </section>
       {!demo&&data?.ranking?.length>0&&<section className="holiday-ranking snow-card"><strong>Maiores presentes da sessão</strong>{data.ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} · {units(e.catalog_units)}</b></div>)}</section>}
-      <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Presentes são agradecimentos, não lances ou chances de ganhar.'}</footer>
+      <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Lances gratuitos e não vinculantes. Presentes não alteram a oferta nem dão direito ao produto.'}</footer>
     </div>
   </div>;
 }
@@ -138,6 +152,7 @@ async function uploadImage(id,file){
 export function AdminLive(){
   const [data,setData]=useState(null),[forbidden,setForbidden]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState('');
   const [form,setForm]=useState(null),[gift,setGift]=useState({participant:'a',rule_id:'1',quantity:1}),[product,setProduct]=useState(blankProduct),[photo,setPhoto]=useState(null),[replacement,setReplacement]=useState(null),[previewDemo,setPreviewDemo]=useState(false);
+  const [chatConfig,setChatConfig]=useState({initial_cents:0,increment_cents:1,seconds:15,max_bids:1000});
   const productFile=useRef(null),initialized=useRef(false);
   const load=useCallback(async()=>{const r=await request('/admin/live');const received_at=Date.now();setData({...r,received_at,demo:{...r.demo,received_at}});if(!initialized.current){setForm({tiktok_username:r.settings.tiktok_username,product_id:r.settings.product_id||'',demo_seconds:r.settings.demo_seconds,demo_increment_cents:r.settings.demo_increment_cents});initialized.current=true;}},[]);
   const onError=useCallback(e=>{if([401,403].includes(e.status))setForbidden(true);else setError(e.message);},[]);
@@ -161,10 +176,12 @@ export function AdminLive(){
   if(forbidden)return <div className="stream-admin-auth"><ShieldCheck size={42}/><h1>Acesso restrito</h1><p>Entre com a conta de administrador.</p><Link to="/entrar">Entrar</Link></div>;
   if(!data||!form)return <div className="stream-admin-auth">{error||'Carregando painel…'}</div>;
   const s=data.settings,status=data.status,rules=data.rules||[],d=data.demo?.settings||{},stats=data.stats||{};
+  const chat=data.auction||{phase:'idle'},chatRunning=['opening','bidding'].includes(chat.phase);
+  const chatAction=(action)=>run(()=>request('/admin/live/auction/'+action,'POST',action==='start'?Object.fromEntries(Object.entries(chatConfig).map(([k,v])=>[k,v===''?null:Number(v)])):{}),'Rodada de lances atualizada.');
   const selectedRule=rules.some(r=>String(r.id)===String(gift.rule_id))?gift.rule_id:rules[0]?.id;
   const eventAction=(action,msg)=>run(()=>request('/admin/live/demo/'+action,'POST'),msg);
   return <div className="stream-admin-shell">
-    <header className="stream-admin-header"><div><Link className="stream-back" to="/admin"><ArrowLeft size={17}/> Painel principal</Link><h1>Controle da LIVE</h1></div><a href={previewDemo?"/live?mode=demo":"/live"} target="_blank" rel="noreferrer" className="stream-open">{previewDemo?"Abrir leilão demo":"Abrir overlay de presentes"} <ArrowUpRight size={18}/></a></header>
+    <header className="stream-admin-header"><div><Link className="stream-back" to="/admin"><ArrowLeft size={17}/> Painel principal</Link><h1>Controle da LIVE</h1></div><a href={previewDemo?"/live?mode=demo":"/live"} target="_blank" rel="noreferrer" className="stream-open">{previewDemo?"Abrir leilão demo":"Abrir overlay da LIVE"} <ArrowUpRight size={18}/></a></header>
     {notice&&<div className="stream-notice"><CheckCircle2 size={17}/>{notice}</div>}{error&&<div role="alert" className="stream-error">{error}</div>}
     <div className="stream-admin-grid"><section className="stream-admin-preview">
       <div className="stream-subheading"><h2>Prévia 9:16</h2><button className="preview-switch" onClick={()=>setPreviewDemo(v=>!v)}>{previewDemo?'Demonstração':'LIVE real'} ⇄</button></div>
@@ -190,6 +207,16 @@ export function AdminLive(){
           <label>Ou endereço HTTPS da imagem<input value={product.image_url} onChange={e=>setProduct(p=>({...p,image_url:e.target.value}))} placeholder="https://"/></label>
           <button className="stream-full gold" disabled={busy||!product.name.trim()} onClick={newProduct}><Plus size={16}/> Cadastrar e selecionar</button>
         </details>
+      </section>
+      <section className="stream-admin-card"><div className="stream-card-title"><Play/><h2>Lances gratuitos na LIVE</h2></div>
+        <p className="stream-hint">A oferta aumenta quando um participante escreve <strong>!lance</strong> no chat. Presentes não contam como lances. O valor é indicativo, sem cobrança ou entrega automática de produto.</p>
+        <div className="stream-stats"><div><strong>{brl(chat.price_cents)}</strong><small>Oferta atual</small></div><div><strong>{units(chat.bid_count)}</strong><small>Lances válidos</small></div><div><strong>{({idle:'Pronta',opening:'Abertura',bidding:'Ativa',paused:'Pausada',ended:'Encerrada',cancelled:'Cancelada'})[chat.phase]}</strong><small>Rodada</small></div></div>
+        <div className="stream-input-row"><label>Valor inicial (centavos)<input type="number" min={0} disabled={chatRunning||chat.phase==='paused'} value={chatConfig.initial_cents} onChange={e=>setChatConfig(c=>({...c,initial_cents:e.target.value}))}/></label><label>Incremento por lance (centavos)<input type="number" min={1} max={100000} disabled={chatRunning||chat.phase==='paused'} value={chatConfig.increment_cents} onChange={e=>setChatConfig(c=>({...c,increment_cents:e.target.value}))}/></label></div>
+        <div className="stream-input-row"><label>Tempo inicial e acréscimo (seg.)<input type="number" min={5} max={180} disabled={chatRunning||chat.phase==='paused'} value={chatConfig.seconds} onChange={e=>setChatConfig(c=>({...c,seconds:e.target.value}))}/></label><label>Limite de lances<input type="number" min={1} max={10000} disabled={chatRunning||chat.phase==='paused'} value={chatConfig.max_bids} onChange={e=>setChatConfig(c=>({...c,max_bids:e.target.value}))}/></label></div>
+        <div className="stream-actions"><button className="gold" disabled={busy||status.state!=='connected'||!status.room_id||!s.product_id||chatRunning||chat.phase==='paused'} onClick={()=>{setPreviewDemo(false);chatAction('start');}}><Play size={16}/> Iniciar rodada</button><button disabled={busy||!chatRunning} onClick={()=>chatAction('pause')}><Pause size={16}/> Pausar</button><button disabled={busy||chat.phase!=='paused'||status.state!=='connected'||!status.room_id} onClick={()=>chatAction('resume')}><Play size={16}/> Retomar</button><button disabled={busy||!(chatRunning||chat.phase==='paused')} onClick={()=>chatAction('cancel')}><RotateCcw size={16}/> Cancelar</button></div>
+        {status.state==='connected'&&!status.room_id&&<p className="stream-warn">A integração não retornou a identificação da sala; os lances estão bloqueados.</p>}
+        {chat.leader&&<p className="stream-hint">Último lance: <strong>{chat.leader.viewer_name}</strong> · {brl(chat.leader.price_cents)}</p>}
+        {chat.phase==='paused'&&<p className="stream-warn">A rodada está pausada. Retome após verificar a conexão e informar o público.</p>}
       </section>
       <section className="stream-admin-card"><div className="stream-card-title"><Play/><h2>Demonstração isolada</h2></div>
         <p className="stream-hint">Abertura de 5 minutos. Presentes simulados reduzem a abertura e, na rodada, aumentam o valor fictício e acrescentam o tempo configurado (máximo de 5 minutos restantes). O último lance assume a liderança. Nenhum deles é publicado no overlay real.</p>

@@ -1,5 +1,7 @@
-import { normalizeGift } from './tiktok-events.js';
+import { normalizeGift, normalizeChatBid } from './tiktok-events.js';
 import { recordTikTokGift, liveSettings, startLiveRoom } from './live-store.js';
+
+import { recordChatBid, pauseChatRound } from './live-chat-auction.js';
 
 // Serviço somente de leitura. Presentes reais NUNCA alteram preço, vencedor,
 // fichas ou cronômetro de leilão: o canal real e o simulador são isolados.
@@ -40,14 +42,23 @@ export function createTikTokService(emit) {
           if(saved)emit({type:'tiktok_gift',event:saved});
         }catch(e){console.error('[TikTok] falha ao registrar presente:',e.message);}
       });
+      instance.on('chat', raw=>{
+        if(!wanted || token!==generation || conn!==instance || status.state!=='connected')return;
+        try {
+          const event=normalizeChatBid(raw,status.room_id);
+          if(event&&recordChatBid(event))emit({type:'live_chat_bid'});
+        }catch(e){console.error('[TikTok] falha ao registrar lance livre:',e.message);}
+      });
       instance.on('disconnected',()=>{
         if(token!==generation||!wanted||conn!==instance)return;
         conn=null;
+        pauseChatRound();
         set({state:'disconnected',room_id:'',error:'Conexão interrompida.'});
         retryLater(token);
       });
       instance.on('streamEnd',()=>{
         if(token!==generation||!wanted||conn!==instance)return;
+        pauseChatRound();
         set({state:'offline',room_id:'',error:'A transmissão terminou.'});
         conn=null;retryLater(token);
       });
@@ -82,6 +93,7 @@ export function createTikTokService(emit) {
     },
     async stop(){
       generation++;wanted=false;cancelRetry();const old=conn;conn=null;
+      pauseChatRound();
       set({state:'disconnected',room_id:'',error:'',next_retry_at:null});
       if(old)await old.disconnect().catch(()=>{});
       return snapshot();

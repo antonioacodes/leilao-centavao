@@ -88,3 +88,23 @@
 
 /* Larger price and explicit demo layout. */
 .stream-canvas.mode-demo .stream-demo-price{font-size:8.5cqw;font-variant-numeric:tabular-nums;white-space:nowrap}.stream-canvas.mode-demo .stream-demo-box small{max-width:42%;line-height:1.2}.stream-canvas.mode-demo .stream-event-value small{font-variant-numeric:tabular-nums}
+
+/* One live overlay: free chat offers with an independent gift history. */
+.stream-canvas.mode-real .stream-hero{flex-basis:28%}
+.stream-canvas .live-auction-card{flex:none;padding:3.6cqw 3.5cqw 2.2cqw;background:linear-gradient(145deg,#702831,#381f22)}
+.live-auction-metrics{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:2cqw;align-items:center}
+.live-auction-metrics>div{min-width:0;display:flex;flex-direction:column;gap:.8cqw}
+.live-auction-metrics small{font-size:2.65cqw;font-weight:800;color:#ffdfab;line-height:1.1}
+.live-auction-price{font-size:7cqw;font-weight:950;line-height:1.05;color:#ffdc90;letter-spacing:-.05em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.live-auction-timer{text-align:right;border-left:1px solid #ffffff24;padding-left:2cqw}
+.live-auction-timer strong{font-size:7.5cqw;font-variant-numeric:tabular-nums;line-height:1;color:#fff1ce}
+.live-auction-leader{display:flex;align-items:center;gap:2cqw;margin-top:2cqw;font-size:3.2cqw;min-width:0;min-height:7cqw;color:#ffebbe}
+.live-auction-leader .stream-avatar{width:7cqw;height:7cqw}
+.live-auction-leader>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:.4cqw}
+.live-auction-leader strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:3.8cqw}
+.live-auction-leader small{font-size:2.5cqw;color:#f0c9b5}
+.live-auction-leader>b{font-size:3.3cqw;white-space:nowrap}
+.live-auction-command{display:flex;align-items:center;gap:1.5cqw;justify-content:center;margin-top:1.8cqw;padding:1.25cqw;background:#170f146d;border-radius:1.4cqw;font-size:3cqw;color:#e9dcc4}
+.live-auction-command strong{font-size:4cqw;color:#ffe092}
+.stream-canvas.mode-real .holiday-ranking{font-size:2.7cqw;padding-top:3.2cqw;padding-bottom:1.7cqw;gap:.5cqw}
+.stream-canvas.mode-real .stream-section-title small{font-size:2.4cqw;white-space:nowrap}

@@ -36,3 +36,18 @@ export function normalizeGift(raw, roomId = '') {
     catalog_units: Math.min(1000000000, cost * repeat),
   };
 }
+
+
+// Only an explicit, free chat command is recognized. No gifts or likes are bids.
+export function normalizeChatBid(raw,roomId='') {
+  if(!raw||typeof raw!=='object'||!roomId||typeof raw.comment!=='string'||raw.comment.trim().toLowerCase()!=='!lance')return null;
+  const u=raw.user||raw.sender||raw;
+  const userId=bounded(u.userId||u.id||u.uniqueId,100);
+  const msgId=bounded(raw.common?.msgId||raw.msgId||raw.messageId||raw.eventId,150);
+  // Fail closed if the connector cannot identify a unique message.
+  if(!userId||!msgId||msgId==='0')return null;
+  return {source:'chat',command:'!lance',room_id:roomId,event_key:'chat:'+createHash('sha256').update(roomId+'|'+msgId).digest('hex'),
+    viewer_id:userId,viewer_handle:bounded(u.uniqueId||u.username||userId,100),
+    viewer_name:bounded(u.nickname||u.displayName||u.uniqueId||'Participante',100),
+    avatar_url:image(u.profilePictureUrl||u.avatarUrl||u.avatarThumb||u.avatarMedium)};
+}
