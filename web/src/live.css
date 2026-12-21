@@ -122,3 +122,6 @@
 .gift-illustration-rule-row input{width:100%;min-width:0}
 .gift-illustration-rule-row button{padding:8px}
 .gift-illustration-rule-head{font-size:11px;color:#bbb5ca;font-weight:700}
+
+.chat-auto-start{display:flex!important;flex-direction:row!important;align-items:center;gap:10px;padding:10px;border-radius:10px;background:#ffffff08;cursor:pointer}
+.chat-auto-start input[type=checkbox]{width:18px!important;height:18px;margin:0;flex:none;accent-color:#e7bd77}

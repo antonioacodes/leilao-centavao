@@ -1,7 +1,7 @@
 import { normalizeGift, normalizeChatBid } from './tiktok-events.js';
 import { recordTikTokGift, liveSettings, startLiveRoom } from './live-store.js';
 
-import { recordChatBid, pauseChatRound } from './live-chat-auction.js';
+import { recordChatBid, pauseChatRound, startChatRoundOnConnect } from './live-chat-auction.js';
 
 // Serviço somente de leitura. Presentes reais NUNCA alteram preço, vencedor,
 // fichas ou cronômetro de leilão: o canal real e o simulador são isolados.
@@ -72,6 +72,9 @@ export function createTikTokService(emit) {
       failures=0;
       const roomId=String(room?.roomId||instance.roomId||'');
       startLiveRoom(roomId||('profile:'+handle));
+      if(roomId){
+        try{startChatRoundOnConnect(roomId);}catch(e){console.error('[TikTok] falha na abertura automática:',e.message);}
+      }
       set({state:'connected',room_id:roomId,error:'',next_retry_at:null});
     }catch(e){
       if(token!==generation||!wanted)return;

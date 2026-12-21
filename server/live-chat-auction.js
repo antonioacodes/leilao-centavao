@@ -4,6 +4,15 @@ import { liveSettings } from './live-store.js';
 // Independent, opt-in free chat bids. No gift or simulator event is accepted here.
 // Price is a displayed, non-binding offer; this module never charges or awards goods.
 db.exec(`
+CREATE TABLE IF NOT EXISTS live_chat_config (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ auto_start INTEGER NOT NULL DEFAULT 1 CHECK(auto_start IN (0,1)),
+ initial_cents INTEGER NOT NULL DEFAULT 0,
+ increment_cents INTEGER NOT NULL DEFAULT 1,
+ seconds INTEGER NOT NULL DEFAULT 15,
+ max_bids INTEGER NOT NULL DEFAULT 1000
+);
+INSERT OR IGNORE INTO live_chat_config(id) VALUES (1);
 CREATE TABLE IF NOT EXISTS live_chat_rounds (
  id INTEGER PRIMARY KEY,
  room_id TEXT NOT NULL,
@@ -37,6 +46,28 @@ CREATE INDEX IF NOT EXISTS idx_chat_round_viewer ON live_chat_bids(round_id,view
 `);
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const MAX_PRICE=1000000000;
+export function chatConfig(){
+ const r=db.prepare('SELECT auto_start,initial_cents,increment_cents,seconds,max_bids FROM live_chat_config WHERE id=1').get();
+ return {...r,auto_start:Boolean(r.auto_start)};
+}
+function validatedConfig(config){
+ const num=(key,min,max)=>{
+  const v=config[key];
+  if(typeof v!=='number'||!Number.isSafeInteger(v)||v<min||v>max)throw error('Confira valor inicial, incremento, tempo e limite de lances.');
+  return v;
+ };
+ const initial_cents=num('initial_cents',0,MAX_PRICE-1),increment_cents=num('increment_cents',1,100000),seconds=num('seconds',5,180),max_bids=num('max_bids',1,10000);
+ if(initial_cents+increment_cents>MAX_PRICE)throw error('O preço inicial e incremento ultrapassam o limite.');
+ const auto_start=config.auto_start===undefined?chatConfig().auto_start:config.auto_start;
+ if(typeof auto_start!=='boolean')throw error('Configuração de início automático inválida.');
+ return {initial_cents,increment_cents,seconds,max_bids,auto_start};
+}
+export function saveChatConfig(config){
+ const c=validatedConfig(config);
+ db.prepare('UPDATE live_chat_config SET auto_start=?,initial_cents=?,increment_cents=?,seconds=?,max_bids=? WHERE id=1')
+  .run(Number(c.auto_start),c.initial_cents,c.increment_cents,c.seconds,c.max_bids);
+ return chatConfig();
+}
 const current=()=>{
  const s=liveSettings();
  return db.prepare('SELECT * FROM live_chat_rounds WHERE room_id=? AND product_id=? ORDER BY id DESC LIMIT 1').get(s.room_id,s.product_id)||null;
@@ -92,16 +123,21 @@ export function controlChatRound(action,config={},connected=false,now=Date.now()
   }
   if(action!=='start')throw error('Ação inválida.');
   if(running(r)||r?.phase==='paused')throw error('Encerre ou retome a rodada atual antes de iniciar outra.',409);
-  const num=(key,min,max)=>{
-   const v=Number(config[key]);if(config[key]==null||config[key]===''||!Number.isSafeInteger(v)||v<min||v>max)throw error('Confira valor inicial, incremento, tempo e limite de lances.');
-   return v;
-  };
-  const price=num('initial_cents',0,MAX_PRICE-1),increment=num('increment_cents',1,100000),seconds=num('seconds',5,180),maxBids=num('max_bids',1,10000);
-  if(price+increment>MAX_PRICE)throw error('O preço inicial e incremento ultrapassam o limite.');
+  const c=saveChatConfig(config);
+  const {initial_cents:price,increment_cents:increment,seconds,max_bids:maxBids}=c;
   const opening=s.live_open_at!=null&&s.live_open_at>now;
   db.prepare("INSERT INTO live_chat_rounds(room_id,product_id,phase,ends_at,price_cents,increment_cents,seconds,max_bids,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
     .run(s.room_id,s.product_id,opening?'opening':'bidding',opening?s.live_open_at:now+seconds*1000,price,increment,seconds,maxBids,now);
   return chatSnapshot(now);
+ })();
+}
+// A brand-new connected room can create one round automatically.
+// Reconnects never restart, resume or reset an existing round.
+export function startChatRoundOnConnect(roomId,now=Date.now()){
+ return db.transaction(()=>{
+  const s=liveSettings(),c=chatConfig();
+  if(!roomId||roomId!==s.room_id||!s.product_id||!c.auto_start||db.prepare('SELECT id FROM live_chat_rounds WHERE room_id=? LIMIT 1').get(roomId))return null;
+  return controlChatRound('start',c,true,now);
  })();
 }
 export function recordChatBid(event,now=Date.now()){

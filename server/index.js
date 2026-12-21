@@ -9,7 +9,7 @@ import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from 
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
 import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules, setGiftIllustrativeRate, giftIllustrationRules, saveGiftIllustrationRules } from './live-store.js';
 import { createTikTokService } from './tiktok-service.js';
-import { chatSnapshot, controlChatRound, expireChatRound, cancelChatRound, suspendChatOnStartup } from './live-chat-auction.js';
+import { chatSnapshot, controlChatRound, expireChatRound, cancelChatRound, suspendChatOnStartup, chatConfig, saveChatConfig } from './live-chat-auction.js';
 
 bootstrap();
 suspendChatOnStartup();
@@ -174,7 +174,7 @@ const livePublic=(mode='real')=>{
   return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,auction:chatSnapshot(),stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units,gift_illustrative_cents:stats.gift_illustrative_cents,gift_illustrative_cents_per_unit:stats.gift_illustrative_cents_per_unit},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
 };
 app.get('/api/live/public',(req,res)=>res.set('Cache-Control','no-store').json(livePublic(req.query.mode==='demo'?'demo':'real')));
-app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),gift_illustration_rules:giftIllustrationRules(),products:liveProductList()}));
+app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),gift_illustration_rules:giftIllustrationRules(),chat_config:chatConfig(),products:liveProductList()}));
 app.put('/api/admin/live/gift-illustration',guard(true),withError((req,res)=>{
   throttle(req,30);
   const stats=setGiftIllustrativeRate(req.body?.cents_per_unit);
@@ -208,6 +208,11 @@ app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
 }));
 app.post('/api/admin/live/connect',guard(true),withError((req,res)=>{throttle(req,8);res.json({status:tiktok.start()});}));
 app.post('/api/admin/live/disconnect',guard(true),withError(async(req,res)=>res.json({status:await tiktok.stop()})));
+app.put('/api/admin/live/auction/config',guard(true),withError((req,res)=>{
+  throttle(req,30);
+  const config=saveChatConfig(req.body||{});
+  broadcastMessage({type:'live_state_updated'});res.json({config});
+}));
 app.post('/api/admin/live/auction/:action(start|pause|resume|cancel)',guard(true),withError((req,res)=>{
   throttle(req,30);
   const auction=controlChatRound(req.params.action,req.body||{},tiktok.status().state==='connected'&&Boolean(tiktok.status().room_id));

@@ -7,7 +7,7 @@ const dir=mkdtempSync(join(tmpdir(),'cent-live-chat-'));
 process.env.DATABASE_PATH=join(dir,'test.db');
 const {db}=await import('./db.js');
 const {liveSettings,startLiveRoom,configureLive,recordTikTokGift,updateDemo,addDemoGift}=await import('./live-store.js');
-const {chatSnapshot,controlChatRound,recordChatBid,suspendChatOnStartup,expireChatRound}=await import('./live-chat-auction.js');
+const {chatSnapshot,controlChatRound,recordChatBid,suspendChatOnStartup,expireChatRound,startChatRoundOnConnect,chatConfig,saveChatConfig}=await import('./live-chat-auction.js');
 const {normalizeChatBid}=await import('./tiktok-events.js');
 const raw=(id,user='u1',comment='!lance')=>({comment,common:{msgId:id},user:{userId:user,uniqueId:user,nickname:'Pessoa '+user,profilePictureUrl:'https://example.test/a.jpg'}});
 const config={initial_cents:0,increment_cents:1,seconds:15,max_bids:3};
@@ -61,5 +61,26 @@ test('rodada gratuita: abertura, incremento, prazo, deduplicação, isolamento, 
   controlChatRound('start',config,true,opening+8000);
   suspendChatOnStartup();assert.equal(chatSnapshot(opening+8000).phase,'paused');
   startLiveRoom('room2');assert.equal(chatSnapshot(opening+8000).phase,'idle');
+  // Persisted auto-start settings are used once per connected room.
+  assert.equal(chatConfig().auto_start,true);
+  const newConfig={auto_start:true,initial_cents:42,increment_cents:3,seconds:20,max_bids:7};
+  assert.deepEqual(saveChatConfig(newConfig),newConfig);
+  const room2Start=liveSettings().live_open_at-300000;
+  assert.equal(startChatRoundOnConnect('wrong',room2Start),null);
+  const auto=startChatRoundOnConnect('room2',room2Start);
+  assert.equal(auto.phase,'opening');assert.equal(auto.price_cents,42);assert.equal(auto.increment_cents,3);
+  assert.equal(auto.ends_at,liveSettings().live_open_at);
+  assert.equal(startChatRoundOnConnect('room2',room2Start+1000),null);
+  assert.equal(chatSnapshot(room2Start+1000).id,auto.id);
+  controlChatRound('pause',{},true,room2Start+1000);
+  assert.equal(startChatRoundOnConnect('room2',room2Start+2000),null);
+  assert.equal(chatSnapshot(room2Start+2000).phase,'paused');
+  controlChatRound('cancel',{},true,room2Start+3000);
+  assert.equal(startChatRoundOnConnect('room2',room2Start+4000),null);
+  saveChatConfig({...newConfig,auto_start:false});
+  startLiveRoom('room3');
+  assert.equal(startChatRoundOnConnect('room3'),null);
+  assert.equal(chatSnapshot().phase,'idle');
+
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
