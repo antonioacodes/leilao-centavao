@@ -84,13 +84,8 @@ test('fila persistente: apresentação, encerramento, transição, ordem e repet
   assert.equal(controlLiveProgram('stop',true,'playlist-room',deadline+12000).phase,'stopped');
   assert.equal(chatSnapshot(deadline+12000).phase,'cancelled');
   assert.equal(programQueue().length,2);
+  assert.equal(tickLiveProgram(false,deadline+13000),false);
+  suspendProgramOnStartup();
+  assert.equal(programSnapshot().phase,'stopped');
  }finally{db.close();rmSync(folder,{recursive:true,force:true});}
-});
-
-test('programação permanece pausada ao reiniciar e só avança após retomada',()=>{
- const now=Date.now(),p=programSnapshot();
- assert.equal(p.phase,'stopped');
- assert.equal(tickLiveProgram(false,now),false);
- suspendProgramOnStartup();
- assert.equal(programSnapshot().phase,'stopped');
 });
