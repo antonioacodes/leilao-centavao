@@ -51,6 +51,8 @@ addColumn('live_events','demo_reduction_seconds','INTEGER');
 addColumn('live_events','interaction_cents','INTEGER');
 addColumn('live_events','interaction_seconds','INTEGER');
 addColumn('live_events','interaction_phase','TEXT');
+addColumn('live_events','interaction_round_id','INTEGER');
+db.exec('CREATE INDEX IF NOT EXISTS idx_live_events_interaction_round ON live_events(interaction_round_id,id DESC)');
 // Older versions had no phase; stop only legacy in-progress rounds.
 db.exec("UPDATE live_settings SET demo_running=0,demo_ends_at=NULL WHERE demo_phase='idle' AND demo_running=1");
 db.exec(`
@@ -120,6 +122,10 @@ export function liveEvents(limit=30, source='tiktok') {
   return source==='demo'
     ? db.prepare("SELECT * FROM live_events WHERE source='demo' AND demo_round=? AND demo_round>0 ORDER BY id DESC LIMIT ?").all(s.demo_round,max)
     : db.prepare("SELECT * FROM live_events WHERE source='tiktok' AND room_id=? AND room_id<>'' ORDER BY id DESC LIMIT ?").all(s.room_id,max);
+}
+export function liveRoundEvents(roundId,limit=40){
+ if(!Number.isSafeInteger(roundId)||roundId<1)return [];
+ return db.prepare("SELECT * FROM live_events WHERE source='tiktok' AND interaction_round_id=? ORDER BY id DESC LIMIT ?").all(roundId,Math.max(1,Math.min(100,Number(limit)||40)));
 }
 export function liveRanking() {
   const {room_id}=liveSettings();
