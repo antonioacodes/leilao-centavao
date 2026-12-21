@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowLeft,ArrowUpRight,CheckCircle2,CloudOff,Download,Gift,ImagePlus,Link2,Pause,Play,Radio,RotateCcw,Save,ShieldCheck,Sparkles,Volume2,VolumeX,Wifi,WifiOff,Plus,Trash2} from 'lucide-react';
 import './live.css';
+import {ProgramEditor,LiveProgramPresentation} from './live-program.jsx';
 
 const brl=c=>(Number(c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const time=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');};
@@ -74,6 +75,7 @@ export function StreamCanvas({data,preview=false,sound=false}){
   useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(t);},[]);
   const s=data?.settings||{},status=data?.status||{},demo=data?.mode==='demo',events=data?.events||[];
   const online=status.state==='connected',auction=data?.auction||{phase:'idle',price_cents:0,bid_count:0,bids:[]};
+  const program=!demo?data?.program:null;
   const latest=events[0],leader=demo?data?.leader:auction.leader;
   useGiftSound(latest,sound&&!preview);
   const serverNow=now+((data?.server_now||now)-(data?.received_at||data?.server_now||now));
@@ -115,6 +117,7 @@ export function StreamCanvas({data,preview=false,sound=false}){
       {!demo&&data?.ranking?.length>0&&<section className="holiday-ranking snow-card"><strong>Maiores presentes da sessão</strong>{data.ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} · {units(e.catalog_units)}</b></div>)}</section>}
       <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Presentes atualizam somente valor e tempo ilustrativos. Não concedem direito ao produto.'}</footer>
     </div>
+    {!demo&&<LiveProgramPresentation program={program} auction={auction} settings={s} serverNow={serverNow}/>}
   </div>;
 }
 export function LiveOverlay(){
@@ -172,13 +175,13 @@ export function AdminLive(){
   const [chatConfig,setChatConfig]=useState({auto_start:true,initial_cents:0,increment_cents:1,seconds:15,max_bids:1000});
   const [giftRate,setGiftRate]=useState(null);
   const productFile=useRef(null),initialized=useRef(false);
-  const load=useCallback(async()=>{const r=await request('/admin/live');const received_at=Date.now();setData({...r,received_at,demo:{...r.demo,received_at}});if(!initialized.current){setForm({tiktok_username:r.settings.tiktok_username,product_id:r.settings.product_id||'',demo_seconds:r.settings.demo_seconds,demo_increment_cents:r.settings.demo_increment_cents});if(r.chat_config)setChatConfig(r.chat_config);initialized.current=true;}},[]);
+  const load=useCallback(async()=>{const r=await request('/admin/live');const received_at=Date.now();setData({...r,received_at,demo:{...r.demo,received_at}});if(!initialized.current){setForm({tiktok_username:r.settings.tiktok_username,product_id:r.settings.product_id||'',demo_seconds:r.settings.demo_seconds,demo_increment_cents:r.settings.demo_increment_cents});if(r.chat_config)setChatConfig(r.chat_config);initialized.current=true;}if(['active','reveal','transition','paused'].includes(r.program?.phase))setForm(f=>f?{...f,product_id:r.settings.product_id||''}:f);},[]);
   const onError=useCallback(e=>{if([401,403].includes(e.status))setForbidden(true);else setError(e.message);},[]);
   const refresh=useRefresh(load,onError);
   useEffect(()=>{refresh();const t=setInterval(refresh,5000);return()=>clearInterval(t);},[refresh]);
   useStream(refresh);
   async function run(fn,msg){setBusy(true);setError('');setNotice('');try{await fn();setNotice(msg);await refresh();return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}}
-  const saveForm=async (override={})=>{const f={...form,...override};await request('/admin/live/config','PUT',{...f,product_id:f.product_id?Number(f.product_id):null,demo_seconds:Number(f.demo_seconds),demo_increment_cents:Number(f.demo_increment_cents)});};
+  const saveForm=async (override={})=>{const f={...form,...override};const programBusy=['active','reveal','transition','paused'].includes(data?.program?.phase);await request('/admin/live/config','PUT',{...f,product_id:programBusy?data.settings.product_id:f.product_id?Number(f.product_id):null,demo_seconds:Number(f.demo_seconds),demo_increment_cents:Number(f.demo_increment_cents)});};
   const save=()=>run(()=>saveForm(),'Configurações salvas.');
   async function newProduct(){
     await run(async()=>{
@@ -187,14 +190,15 @@ export function AdminLive(){
       if(photo&&(photo.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(photo.type)))throw Error('Use JPG, PNG ou WEBP de até 3 MB.');
       const {product:p}=await request('/admin/products','POST',{name:product.name,retail_price_cents:Math.round(price*100),image_url:product.image_url});
       setProduct(blankProduct);setPhoto(null);if(productFile.current)productFile.current.value='';
-      setForm(f=>({...f,product_id:p.id}));await saveForm({product_id:p.id});
+      if(!['active','reveal','transition','paused'].includes(data?.program?.phase)){setForm(f=>({...f,product_id:p.id}));await saveForm({product_id:p.id});}
       if(photo)await uploadImage(p.id,photo);
-    },'Produto cadastrado e selecionado.');
+    },['active','reveal','transition','paused'].includes(data?.program?.phase)?'Produto cadastrado. Adicione-o à fila.':'Produto cadastrado e selecionado.');
   }
   if(forbidden)return <div className="stream-admin-auth"><ShieldCheck size={42}/><h1>Acesso restrito</h1><p>Entre com a conta de administrador.</p><Link to="/entrar">Entrar</Link></div>;
   if(!data||!form)return <div className="stream-admin-auth">{error||'Carregando painel…'}</div>;
   const s=data.settings,status=data.status,rules=data.rules||[],d=data.demo?.settings||{},stats=data.stats||{};
   const chat=data.auction||{phase:'idle'},chatRunning=['opening','bidding'].includes(chat.phase);
+  const programBusy=['active','reveal','transition','paused'].includes(data.program?.phase);
   const chatConfigPayload=()=>Object.fromEntries(Object.entries(chatConfig).map(([k,v])=>[k,k==='auto_start'?v:v===''?null:Number(v)]));
   const chatAction=(action)=>run(()=>request('/admin/live/auction/'+action,'POST',action==='start'?chatConfigPayload():{}),'Rodada ilustrativa atualizada.');
   const selectedRule=rules.some(r=>String(r.id)===String(gift.rule_id))?gift.rule_id:rules[0]?.id;
@@ -219,9 +223,13 @@ export function AdminLive(){
         <GiftIllustrationRules rules={data.gift_illustration_rules||[]} busy={busy} onSave={rules=>run(()=>request('/admin/live/gift-illustration/rules','PUT',{rules}),'Regras ilustrativas salvas.')}/>
 
       </section>
+      <ProgramEditor program={data.program} products={data.products} busy={busy} online={status.state==='connected'&&Boolean(status.room_id)}
+        onSaveQueue={ids=>run(()=>request('/admin/live/program/queue','PUT',{product_ids:ids}),'Fila de produtos atualizada.')}
+        onSaveConfig={config=>run(()=>request('/admin/live/program/config','PUT',config),'Automação configurada.')}
+        onAction={action=>run(()=>request('/admin/live/program/'+action,'POST'), 'Programação atualizada.')}/>
       <section className="stream-admin-card"><div className="stream-card-title"><ImagePlus/><h2>Produto da transmissão</h2></div>
-        <label>Selecionar produto<select value={form.product_id} onChange={e=>setForm(f=>({...f,product_id:e.target.value}))}><option value="">Nenhum</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
-        <button className="stream-full" disabled={busy} onClick={save}><Save size={16}/> Aplicar produto</button>
+        <label>Selecionar produto manualmente<select disabled={programBusy} value={form.product_id} onChange={e=>setForm(f=>({...f,product_id:e.target.value}))}><option value="">Nenhum</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
+        <button className="stream-full" disabled={busy||programBusy} onClick={save}><Save size={16}/> Aplicar produto</button>
         <label>Trocar imagem do produto selecionado<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setReplacement(e.target.files?.[0]||null)}/></label>
         <button className="stream-full" disabled={busy||!replacement||!form.product_id} onClick={()=>run(async()=>{await uploadImage(form.product_id,replacement);setReplacement(null);},'Imagem atualizada.')}><ImagePlus size={16}/> Enviar foto</button>
         <details className="quick-product"><summary><Plus size={17}/> Cadastrar novo produto</summary>
@@ -240,7 +248,7 @@ export function AdminLive(){
         <div className="stream-input-row"><label>Valor inicial (centavos)<input type="number" min={0} disabled={busy} value={chatConfig.initial_cents} onChange={e=>setChatConfig(c=>({...c,initial_cents:e.target.value}))}/></label></div>
         <div className="stream-input-row"><label>Tempo inicial da rodada (seg.)<input type="number" min={5} max={180} disabled={busy} value={chatConfig.seconds} onChange={e=>setChatConfig(c=>({...c,seconds:e.target.value}))}/></label><label>Limite de presentes válidos<input type="number" min={1} max={10000} disabled={busy} value={chatConfig.max_bids} onChange={e=>setChatConfig(c=>({...c,max_bids:e.target.value}))}/></label></div>
         <button className="stream-full" disabled={busy} onClick={()=>run(()=>request('/admin/live/auction/config','PUT',chatConfigPayload()),'Configurações da próxima rodada salvas.')}><Save size={16}/> Salvar configuração da rodada</button>
-        <div className="stream-actions"><button className="gold" disabled={busy||status.state!=='connected'||!status.room_id||!s.product_id||chatRunning||chat.phase==='paused'} onClick={()=>{setPreviewDemo(false);chatAction('start');}}><Play size={16}/> Iniciar rodada</button><button disabled={busy||!chatRunning} onClick={()=>chatAction('pause')}><Pause size={16}/> Pausar</button><button disabled={busy||chat.phase!=='paused'||status.state!=='connected'||!status.room_id} onClick={()=>chatAction('resume')}><Play size={16}/> Retomar</button><button disabled={busy||!(chatRunning||chat.phase==='paused')} onClick={()=>chatAction('cancel')}><RotateCcw size={16}/> Cancelar</button></div>
+        <div className="stream-actions"><button className="gold" disabled={busy||programBusy||status.state!=='connected'||!status.room_id||!s.product_id||chatRunning||chat.phase==='paused'} onClick={()=>{setPreviewDemo(false);chatAction('start');}}><Play size={16}/> Iniciar rodada</button><button disabled={busy||programBusy||!chatRunning} onClick={()=>chatAction('pause')}><Pause size={16}/> Pausar</button><button disabled={busy||programBusy||chat.phase!=='paused'||status.state!=='connected'||!status.room_id} onClick={()=>chatAction('resume')}><Play size={16}/> Retomar</button><button disabled={busy||programBusy||!(chatRunning||chat.phase==='paused')} onClick={()=>chatAction('cancel')}><RotateCcw size={16}/> Cancelar</button></div>
         {status.state==='connected'&&!status.room_id&&<p className="stream-warn">A integração não retornou a identificação da sala; as atualizações de valor e tempo estão bloqueadas.</p>}
         {chat.leader&&<p className="stream-hint">Último presente na rodada: <strong>{chat.leader.viewer_name}</strong> · {brl(chat.leader.price_cents)}</p>}
         {chat.phase==='paused'&&<p className="stream-warn">A rodada está pausada. Retome após verificar a conexão e informar o público.</p>}
