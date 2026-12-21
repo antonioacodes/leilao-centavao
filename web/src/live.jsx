@@ -144,6 +144,22 @@ function RulesEditor({rules,onSave,busy}){
     <button aria-label="Remover presente" disabled={busy||edit.length===1} onClick={()=>setRows(edit.filter((_,n)=>n!==i))}><Trash2 size={15}/></button></div>)}
   <div className="stream-actions"><button disabled={busy||edit.length>=30} onClick={()=>setRows([...edit,{name:'',units:1,bid_cents:1,reduction_seconds:1}])}><Plus size={16}/> Adicionar</button><button className="gold" disabled={busy||!rows} onClick={async()=>{if(await onSave(edit))setRows(null);}}><Save size={16}/> Salvar tabela</button></div></>;
 }
+function GiftIllustrationRules({rules,onSave,busy}){
+  const [rows,setRows]=useState(null);
+  const edit=rows||rules;
+  const patch=(i,key,value)=>setRows(edit.map((r,n)=>n===i?{...r,[key]:value}:r));
+  return <div className="gift-illustration-rules">
+    <p className="stream-hint"><strong>Regras específicas por valor em moedas</strong> — o sistema reconhece o preço unitário do presente, independentemente do nome. Regra não cadastrada usa a conversão padrão acima. Combos multiplicam o valor pela quantidade.</p>
+    <div className="gift-illustration-rule-row gift-illustration-rule-head"><span>Moedas por presente</span><span>Valor ilustrativo (¢)</span><span/></div>
+    {edit.map((r,i)=><div className="gift-illustration-rule-row" key={i}>
+      <input aria-label={'Moedas do presente '+(i+1)} type="number" min={1} max={1000000} step={1} value={r.coins} onChange={e=>patch(i,'coins',e.target.value)}/>
+      <input aria-label={'Centavos ilustrativos '+(i+1)} type="number" min={0} max={1000000} step={1} value={r.value_cents} onChange={e=>patch(i,'value_cents',e.target.value)}/>
+      <button aria-label="Remover regra" disabled={busy} onClick={()=>setRows(edit.filter((_,n)=>n!==i))}><Trash2 size={15}/></button>
+    </div>)}
+    {!edit.length&&<p className="stream-hint">Nenhuma regra específica cadastrada.</p>}
+    <div className="stream-actions"><button disabled={busy||edit.length>=100} onClick={()=>setRows([...edit,{coins:'',value_cents:''}])}><Plus size={16}/> Adicionar valor</button><button className="gold" disabled={busy||rows===null||edit.some(r=>r.coins===''||r.value_cents==='')} onClick={async()=>{if(await onSave(edit.map(r=>({coins:Number(r.coins),value_cents:Number(r.value_cents)}))))setRows(null);}}><Save size={16}/> Salvar regras</button></div>
+  </div>;
+}
 async function uploadImage(id,file){
   if(!file)return;
   if(file.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Use JPG, PNG ou WEBP de até 3 MB.');
@@ -199,6 +215,8 @@ export function AdminLive(){
         <label>Valor ilustrativo dos presentes (centavos por unidade de catálogo)<input type="number" min={0} max={10000} step={1} value={giftRate??stats.gift_illustrative_cents_per_unit??1} onChange={e=>setGiftRate(e.target.value)}/></label>
         <p className="stream-hint">Total ilustrativo: <strong>{stats.gift_illustrative_cents==null?'—':brl(stats.gift_illustrative_cents)}</strong>. Conversão manual, não representa a receita do TikTok. Alterar a taxa recalcula os presentes da sala; não interfere no valor, tempo ou último lance.</p>
         <button className="stream-full" disabled={busy||giftRate===null||giftRate===''} onClick={async()=>{if(await run(()=>request('/admin/live/gift-illustration','PUT',{cents_per_unit:Number(giftRate)}),'Conversão ilustrativa atualizada.'))setGiftRate(null);}}><Save size={16}/> Salvar conversão ilustrativa</button>
+        <GiftIllustrationRules rules={data.gift_illustration_rules||[]} busy={busy} onSave={rules=>run(()=>request('/admin/live/gift-illustration/rules','PUT',{rules}),'Regras ilustrativas salvas.')}/>
+
       </section>
       <section className="stream-admin-card"><div className="stream-card-title"><ImagePlus/><h2>Produto da transmissão</h2></div>
         <label>Selecionar produto<select value={form.product_id} onChange={e=>setForm(f=>({...f,product_id:e.target.value}))}><option value="">Nenhum</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>

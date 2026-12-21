@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from './db.js';
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
-import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules, setGiftIllustrativeRate } from './live-store.js';
+import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules, setGiftIllustrativeRate, giftIllustrationRules, saveGiftIllustrationRules } from './live-store.js';
 import { createTikTokService } from './tiktok-service.js';
 import { chatSnapshot, controlChatRound, expireChatRound, cancelChatRound, suspendChatOnStartup } from './live-chat-auction.js';
 
@@ -174,11 +174,16 @@ const livePublic=(mode='real')=>{
   return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,auction:chatSnapshot(),stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units,gift_illustrative_cents:stats.gift_illustrative_cents,gift_illustrative_cents_per_unit:stats.gift_illustrative_cents_per_unit},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
 };
 app.get('/api/live/public',(req,res)=>res.set('Cache-Control','no-store').json(livePublic(req.query.mode==='demo'?'demo':'real')));
-app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),products:liveProductList()}));
+app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),gift_illustration_rules:giftIllustrationRules(),products:liveProductList()}));
 app.put('/api/admin/live/gift-illustration',guard(true),withError((req,res)=>{
   throttle(req,30);
   const stats=setGiftIllustrativeRate(req.body?.cents_per_unit);
   broadcastMessage({type:'live_state_updated'});res.json({stats});
+}));
+app.put('/api/admin/live/gift-illustration/rules',guard(true),withError((req,res)=>{
+  throttle(req,30);
+  const rules=saveGiftIllustrationRules(req.body?.rules);
+  broadcastMessage({type:'live_state_updated'});res.json({rules,stats:liveStats()});
 }));
 app.put('/api/admin/live/demo/rules',guard(true),withError((req,res)=>{
   throttle(req,30);

@@ -53,6 +53,10 @@ db.exec("UPDATE live_settings SET demo_running=0,demo_ends_at=NULL WHERE demo_ph
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_live_room ON live_events(source,room_id,id DESC);
   CREATE INDEX IF NOT EXISTS idx_demo_round ON live_events(source,demo_round,id DESC);
+  CREATE TABLE IF NOT EXISTS gift_illustration_rules (
+    coins INTEGER PRIMARY KEY CHECK(coins>0),
+    value_cents INTEGER NOT NULL CHECK(value_cents>=0)
+  );
   CREATE TABLE IF NOT EXISTS demo_gift_rules (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
     units INTEGER NOT NULL, bid_cents INTEGER NOT NULL, reduction_seconds INTEGER NOT NULL
@@ -74,7 +78,11 @@ export function startLiveRoom(roomId) {
 export function liveStats() {
   const {room_id,demo_round,gift_illustrative_cents_per_unit}=liveSettings();
   const real=db.prepare("SELECT coalesce(sum(quantity),0) gifts,count(DISTINCT viewer_id) viewers,coalesce(sum(catalog_units),0) catalog_units FROM live_events WHERE source='tiktok' AND room_id=? AND room_id<>''").get(room_id);
-  const total=real.catalog_units*gift_illustrative_cents_per_unit;
+  // Match the unit cost, not the name or total of a streak. A combo repeats the same rule.
+  const {total}=db.prepare(`SELECT total(CASE WHEN r.coins IS NOT NULL THEN r.value_cents*e.quantity ELSE e.catalog_units*? END) total
+    FROM live_events e LEFT JOIN gift_illustration_rules r
+      ON e.catalog_units>0 AND e.catalog_units%e.quantity=0 AND r.coins=e.catalog_units/e.quantity
+    WHERE e.source='tiktok' AND e.room_id=? AND e.room_id<>''`).get(gift_illustrative_cents_per_unit,room_id);
   return {...real,gift_illustrative_cents_per_unit,gift_illustrative_cents:Number.isSafeInteger(total)?total:null,demo_events:db.prepare("SELECT count(*) n FROM live_events WHERE source='demo' AND demo_round=? AND demo_round>0").get(demo_round).n};
 }
 export function setGiftIllustrativeRate(value) {
@@ -82,6 +90,25 @@ export function setGiftIllustrativeRate(value) {
     throw Object.assign(new Error('Informe de 0 a 10000 centavos ilustrativos por unidade.'),{status:400});
   db.prepare('UPDATE live_settings SET gift_illustrative_cents_per_unit=? WHERE id=1').run(value);
   return liveStats();
+}
+export function giftIllustrationRules() {
+  return db.prepare('SELECT coins,value_cents FROM gift_illustration_rules ORDER BY coins').all();
+}
+export function saveGiftIllustrationRules(input) {
+  const invalid=()=>Object.assign(new Error('Cadastre até 100 valores únicos de moedas (1 a 1000000) e valores ilustrativos inteiros em centavos (0 a 1000000).'),{status:400});
+  if(!Array.isArray(input)||input.length>100)throw invalid();
+  const seen=new Set();
+  for(const row of input){
+    if(!row||!Number.isSafeInteger(row.coins)||row.coins<1||row.coins>1000000||
+      !Number.isSafeInteger(row.value_cents)||row.value_cents<0||row.value_cents>1000000||seen.has(row.coins))throw invalid();
+    seen.add(row.coins);
+  }
+  db.transaction(()=>{
+    db.prepare('DELETE FROM gift_illustration_rules').run();
+    const insert=db.prepare('INSERT INTO gift_illustration_rules(coins,value_cents) VALUES (?,?)');
+    for(const rule of input)insert.run(rule.coins,rule.value_cents);
+  })();
+  return giftIllustrationRules();
 }
 export function liveEvents(limit=30, source='tiktok') {
   const s=liveSettings();
