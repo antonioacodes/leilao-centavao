@@ -58,6 +58,8 @@ function showProduct(item,roomId,now){
  // Each product starts a new five-minute (configurable) introduction, even in the same room.
  db.prepare('UPDATE live_settings SET product_id=?,live_open_at=? WHERE id=1')
   .run(item.product_id,now+p.opening_seconds*1000);
+ // A pre-existing paused manual round for this product cannot block the playlist.
+ cancelChatRound();
  const round=controlChatRound('start',chatConfig(),true,now);
  db.prepare("UPDATE live_program SET phase='active',resume_phase=NULL,ends_at=NULL,remaining_ms=NULL,room_id=?,current_product_id=?,round_id=? WHERE id=1")
   .run(roomId,item.product_id,round.id);
@@ -79,7 +81,10 @@ export function startProgramOnConnect(roomId,now=Date.now()){
  if(!roomId||roomId!==liveSettings().room_id||!chatConfig().auto_start)return true;
  // Reconnection to the same room never resets an existing playlist.
  if(p.room_id===roomId&&p.phase!=='idle')return true;
- if(['active','reveal','transition','paused'].includes(p.phase))return true;
+ if(p.room_id&&p.room_id!==roomId&&['active','reveal','transition','paused'].includes(p.phase)){
+  stopProgram(); // a genuinely new LIVE room begins a new session, not an old pause
+ }
+ if(['active','reveal','transition','paused'].includes(row().phase))return true;
  start(roomId,now);
  return true;
 }
