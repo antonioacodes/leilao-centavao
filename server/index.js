@@ -1,12 +1,14 @@
 import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from './db.js';
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
+import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV } from './live-store.js';
+import { createTikTokService } from './tiktok-service.js';
 
 bootstrap();
 const app = express();
@@ -85,8 +87,10 @@ app.get('/api/auctions/:id',withError((req,res)=>{
   res.json({auction:a});
 }));
 const server=createServer(app);
-const wss=new WebSocketServer({server,path:'/live'});
-function broadcast(id){const data=JSON.stringify({type:'auction_updated',auction_id:id});for(const c of wss.clients) if(c.readyState===1) c.send(data);}
+const wss=new WebSocketServer({server,path:'/ws'});
+function broadcastMessage(message){const data=JSON.stringify(message);for(const c of wss.clients) if(c.readyState===1) c.send(data);}
+function broadcast(id){broadcastMessage({type:'auction_updated',auction_id:id});}
+const tiktok=createTikTokService(broadcastMessage);
 app.post('/api/auctions/:id/bids',guard(),withError((req,res)=>{
   throttle(req,30,60000);
   endExpiredAuctions().forEach(broadcast);
@@ -155,7 +159,72 @@ app.post('/api/admin/auctions/:id/cancel',guard(true),withError((req,res)=>{
   });refund();
   broadcast(id);res.json({auction:getAuction(id)});
 }));
-app.get('/api/health',(_req,res)=>res.json({ok:true,mode:'demo'}));
+// Central da transmissão: presentes reais são mostrados apenas como eventos.
+// Nenhum evento TikTok altera o vencedor, o cronômetro ou lances de leilão.
+const uploadDir=resolve(process.env.UPLOAD_DIR||'./data/uploads');
+mkdirSync(uploadDir,{recursive:true});
+app.use('/uploads',express.static(uploadDir,{dotfiles:'deny',index:false,maxAge:'1d'}));
+const livePublic=()=>({settings:liveSettings(),status:tiktok.status(),stats:liveStats(),events:liveEvents(40)});
+app.get('/api/live/public',(_req,res)=>res.json(livePublic()));
+app.get('/api/admin/live',guard(true),(_req,res)=>res.json({...livePublic(),products:liveProductList()}));
+app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
+  throttle(req,30);
+  const raw=String(req.body?.tiktok_username||'').trim().replace(/^@/,'');
+  if(raw && !/^[A-Za-z0-9._]{2,30}$/.test(raw))return res.status(400).json({error:'Perfil TikTok inválido: use apenas o @nome (sem @).'});
+  const productId=req.body?.product_id == null || req.body.product_id==='' ? null : integer(Number(req.body.product_id),1,100000000,'Produto');
+  if(productId&&!db.prepare('SELECT id FROM products WHERE id=?').get(productId))return res.status(404).json({error:'Produto não encontrado.'});
+  const seconds=integer(Number(req.body?.demo_seconds),5,180,'Cronômetro');
+  const increment=integer(Number(req.body?.demo_increment_cents),1,10000,'Incremento de demonstração');
+  // Desconecta primeiro para evitar que eventos de outro perfil apareçam na mesma sessão.
+  await tiktok.stop();
+  configureLive({tiktok_username:raw,product_id:productId,demo_seconds:seconds,demo_increment_cents:increment});
+  broadcastMessage({type:'live_state_updated'});
+  res.json(livePublic());
+}));
+app.post('/api/admin/live/connect',guard(true),withError((req,res)=>{throttle(req,8);res.json({status:tiktok.start()});}));
+app.post('/api/admin/live/disconnect',guard(true),withError(async(req,res)=>res.json({status:await tiktok.stop()})));
+app.post('/api/admin/live/demo/:action',guard(true),withError((req,res)=>{
+  const action=String(req.params.action);
+  if(!['start','pause','reset'].includes(action))return res.status(400).json({error:'Ação inválida.'});
+  const settings=updateDemo(action);broadcastMessage({type:'live_state_updated'});res.json({settings});
+}));
+app.post('/api/admin/live/demo/gift',guard(true),withError((req,res)=>{
+  throttle(req,30);
+  const name=string(req.body?.viewer_name,60,'Participante fictício');
+  const giftName=string(req.body?.gift_name,60,'Presente simulado');
+  const quantity=integer(Number(req.body?.quantity),1,100,'Quantidade');
+  const avatar=String(req.body?.avatar_url||'').trim();
+  if(avatar&&!/^https:\/\/[^\s]+$/.test(avatar))return res.status(400).json({error:'Avatar deve usar HTTPS.'});
+  const event=addDemoGift({name,avatar,giftName,quantity});
+  broadcastMessage({type:'live_demo_event',event});res.status(201).json({event});
+}));
+app.get('/api/admin/live/export.csv',guard(true),(req,res)=>{
+  res.set('Content-Type','text/csv; charset=utf-8');
+  res.set('Content-Disposition','attachment; filename="centavao-live-events.csv"');
+  res.set('Cache-Control','no-store');res.send(exportEventsCSV());
+});
+// Upload simples, limitado a 3 MB e formatos de imagem validados por assinatura.
+app.post('/api/admin/products/:id/image',guard(true),express.raw({type:['image/jpeg','image/png','image/webp'],limit:'3mb'}),withError((req,res)=>{
+  throttle(req,12,60000);
+  const id=integer(Number(req.params.id),1,100000000,'Produto');
+  if(!db.prepare('SELECT id FROM products WHERE id=?').get(id))return res.status(404).json({error:'Produto não encontrado.'});
+  const bytes=req.body;
+  if(!Buffer.isBuffer(bytes)||bytes.length<16||bytes.length>3*1024*1024)return res.status(400).json({error:'Imagem inválida ou muito grande.'});
+  const png=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  const jpg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  const webp=bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
+  const mime=req.get('content-type')?.split(';')[0];
+  const ext=png&&mime==='image/png'?'png':jpg&&mime==='image/jpeg'?'jpg':webp&&mime==='image/webp'?'webp':null;
+  if(!ext)return res.status(415).json({error:'Use uma imagem JPG, PNG ou WEBP válida.'});
+  const filename=`${randomUUID()}.${ext}`;
+  writeFileSync(join(uploadDir,filename),bytes,{flag:'wx',mode:0o644});
+  const url=`/uploads/${filename}`;
+  db.prepare('UPDATE products SET image_url=? WHERE id=?').run(url,id);
+  broadcastMessage({type:'live_state_updated'});
+  res.status(201).json({image_url:url});
+}));
+
+app.get('/api/health',(_req,res)=>res.json({ok:true,mode:'demo',tiktok:tiktok.status().state}));
 app.use((err,_req,res,_next)=>{
   console.error('Request error:',err.message);
   res.status(err.status||500).json({error:err.status ? err.message : 'Ocorreu um erro inesperado.'});
@@ -169,6 +238,7 @@ const lastBotTick=new Map();
 setInterval(()=>{
   try {
     endExpiredAuctions().forEach(broadcast);
+    if(expireDemo())broadcastMessage({type:'live_state_updated'});
     const now=Date.now();
     const list=db.prepare("SELECT * FROM auctions WHERE status='live' AND demo_mode=1 AND bot_enabled=1 AND bot_bids<bot_max_bids AND price_cents<bot_max_price_cents").all();
     for(const a of list) {
@@ -187,4 +257,7 @@ setInterval(()=>{
   } catch(e){console.error('Auction tick:',e);}
 },1000).unref();
 const port=Number(process.env.PORT||3001);
-server.listen(port,'0.0.0.0',()=>console.log(`Centavão API em http://localhost:${port}`));
+server.listen(port,'0.0.0.0',()=>{
+  console.log(`Centavão API em http://localhost:${port}`);
+  if(process.env.TIKTOK_AUTO_CONNECT==='1' && liveSettings().tiktok_username) tiktok.start();
+});
