@@ -190,8 +190,8 @@ export function recordGiftInteraction(gift,now=Date.now()){
    const end=r.ends_at-removed;
    if(end<=now)db.prepare("UPDATE live_chat_rounds SET phase='bidding',ends_at=? WHERE id=?").run(now+r.seconds*1000,r.id);
    else db.prepare('UPDATE live_chat_rounds SET ends_at=? WHERE id=?').run(end,r.id);
-   db.prepare('UPDATE live_events SET interaction_cents=0,interaction_seconds=?,interaction_phase=? WHERE id=? AND event_key=?')
-      .run(-Math.ceil(removed/1000),'opening',gift.id,gift.event_key);
+   db.prepare('UPDATE live_events SET interaction_cents=0,interaction_seconds=?,interaction_phase=?,interaction_round_id=? WHERE id=? AND event_key=?')
+      .run(-Math.ceil(removed/1000),'opening',r.id,gift.id,gift.event_key);
    return {phase:'opening',seconds_delta:-Math.ceil(removed/1000),price_cents:r.price_cents};
   }
   if(r.phase!=='bidding'||r.bid_count>=r.max_bids)return null;
@@ -207,8 +207,8 @@ export function recordGiftInteraction(gift,now=Date.now()){
         increment,price,now,gift.gift_name,quantity,coins,addedSeconds);
   db.prepare('UPDATE live_chat_rounds SET price_cents=?,bid_count=?,ends_at=?,phase=? WHERE id=?')
    .run(price,count,ended?null:end,ended?'ended':'bidding',r.id);
-  db.prepare('UPDATE live_events SET interaction_cents=?,interaction_seconds=?,interaction_phase=? WHERE id=? AND event_key=?')
-   .run(increment,addedSeconds,'bidding',gift.id,gift.event_key);
+  db.prepare('UPDATE live_events SET interaction_cents=?,interaction_seconds=?,interaction_phase=?,interaction_round_id=? WHERE id=? AND event_key=?')
+   .run(increment,addedSeconds,'bidding',r.id,gift.id,gift.event_key);
   return {id:Number(result.lastInsertRowid),phase:'bidding',price_cents:price,seconds_delta:addedSeconds};
  })();
 }
