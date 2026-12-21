@@ -33,6 +33,7 @@ export function LiveProgramPresentation({program,auction,settings,serverNow}){
     {last.avatar_url?<img src={last.avatar_url} alt="" referrerPolicy="no-referrer"/>:<div className="program-avatar-letter">{last.viewer_name?.slice(0,1)||'?'}</div>}
     <strong>{last.viewer_name}</strong>
     <small>Enviou o último presente válido</small>
+    <small>Entre em contato com o Centavão para obter informações sobre esta rodada.</small>
    </div>:<div className="program-person"><Gift size={44}/><strong>Sem participações</strong><small>Não houve presentes válidos na rodada</small></div>}
   {settings?.product_image_url?<img className="program-result-product" src={settings.product_image_url} alt="" referrerPolicy="no-referrer"/>:null}
   <strong className="program-result-name">{settings?.product_name||'Produto em exibição'}</strong>
