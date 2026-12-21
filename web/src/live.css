@@ -118,7 +118,7 @@
 .stream-canvas.mode-real .stream-footer{font-size:2.6cqw;line-height:1.2}
 
 .gift-illustration-rules{margin-top:1rem;padding-top:.7rem;border-top:1px solid #ffffff20}
-.gift-illustration-rule-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px;gap:8px;align-items:center;margin:6px 0}
+.gift-illustration-rule-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr) 42px;gap:8px;align-items:center;margin:6px 0}
 .gift-illustration-rule-row input{width:100%;min-width:0}
 .gift-illustration-rule-row button{padding:8px}
 .gift-illustration-rule-head{font-size:11px;color:#bbb5ca;font-weight:700}
