@@ -1,0 +1,190 @@
+import express from 'express';
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { randomInt } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from './db.js';
+import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
+
+bootstrap();
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({limit:'32kb'}));
+app.use((req, res, next) => {
+  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    const origin = req.get('origin');
+    if (origin) {
+      try { if (new URL(origin).host !== req.get('host') && !(process.env.NODE_ENV !== 'production' && origin === 'http://localhost:5173')) return res.status(403).json({error:'Origem não autorizada.'}); }
+      catch { return res.status(403).json({error:'Origem inválida.'}); }
+    }
+  }
+  next();
+});
+const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(p=>p.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2));
+const publicUser = u => u && ({ id:u.id, name:u.name, email:u.email, role:u.role, demo_credits:u.demo_credits });
+app.use((req, _res, next) => {
+  const token = cookies(req).centavao_session;
+  if (token) {
+    req.user = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`).get(tokenHash(token),Date.now());
+  }
+  next();
+});
+const guard = (admin=false) => (req,res,next) => {
+  if (!req.user) return res.status(401).json({error:'Entre na sua conta para continuar.'});
+  if (admin && req.user.role !== 'admin') return res.status(403).json({error:'Acesso restrito ao administrador.'});
+  next();
+};
+const withError = fn => (req,res,next) => { try { const result=fn(req,res,next); if (result?.catch) result.catch(next); } catch(e){ next(e); } };
+const attempts = new Map();
+function throttle(req,limit=12,window=60000) {
+  const key = `${req.ip}:${req.path}`, now=Date.now();
+  const old=attempts.get(key) || [];
+  const recent=old.filter(t=>t>now-window);
+  if (recent.length>=limit) throw Object.assign(new Error('Muitas tentativas. Aguarde um pouco.'),{status:429});
+  recent.push(now); attempts.set(key,recent);
+}
+function setSession(res,userId) {
+  const token=newToken();
+  db.prepare('INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)').run(tokenHash(token), userId, Date.now()+7*86400000);
+  res.cookie('centavao_session',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',maxAge:7*86400000,path:'/'});
+}
+app.post('/api/auth/register',withError((req,res)=>{
+  throttle(req,5);
+  const name=string(req.body?.name,40,'Nome');
+  const email=string(req.body?.email,150,'E-mail').toLowerCase();
+  const pass=req.body?.password;
+  if (name.length<2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof pass!=='string' || pass.length<8 || pass.length>128)
+    return res.status(400).json({error:'Informe nome, e-mail válido e senha com 8 a 128 caracteres.'});
+  if(db.prepare('SELECT id FROM users WHERE email=?').get(email)) return res.status(409).json({error:'E-mail já cadastrado.'});
+  const info=db.prepare('INSERT INTO users (name,email,password_hash,created_at) VALUES (?,?,?,?)').run(name,email,passwordHash(pass),Date.now());
+  setSession(res,info.lastInsertRowid);
+  res.status(201).json({user:publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(info.lastInsertRowid))});
+}));
+app.post('/api/auth/login',withError((req,res)=>{
+  throttle(req,8);
+  const email=String(req.body?.email||'').trim().toLowerCase();
+  const pass=String(req.body?.password||'');
+  const user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
+  if(!user || !checkPassword(pass,user.password_hash)) return res.status(401).json({error:'E-mail ou senha incorretos.'});
+  setSession(res,user.id);
+  res.json({user:publicUser(user)});
+}));
+app.post('/api/auth/logout',withError((req,res)=>{
+  const token=cookies(req).centavao_session;
+  if(token) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(tokenHash(token));
+  res.clearCookie('centavao_session',{path:'/'});
+  res.json({ok:true});
+}));
+app.get('/api/me',(req,res)=>res.json({user:publicUser(req.user)||null}));
+app.get('/api/auctions',(_req,res)=>res.json({auctions:getAuctions()}));
+app.get('/api/auctions/:id',withError((req,res)=>{
+  const a=getAuction(integer(Number(req.params.id),1,100000000,'Leilão'));
+  if(!a) return res.status(404).json({error:'Leilão não encontrado.'});
+  res.json({auction:a});
+}));
+const server=createServer(app);
+const wss=new WebSocketServer({server,path:'/live'});
+function broadcast(id){const data=JSON.stringify({type:'auction_updated',auction_id:id});for(const c of wss.clients) if(c.readyState===1) c.send(data);}
+app.post('/api/auctions/:id/bids',guard(),withError((req,res)=>{
+  throttle(req,30,60000);
+  endExpiredAuctions().forEach(broadcast);
+  const a=placeBid(integer(Number(req.params.id),1,100000000,'Leilão'),req.user.id);
+  broadcast(a.id);
+  res.status(201).json({auction:a,user:publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id))});
+}));
+app.get('/api/admin/overview',guard(true),(req,res)=>res.json({
+  products:db.prepare('SELECT * FROM products ORDER BY id DESC').all(),
+  auctions:getAuctions(),
+  stats:{users:db.prepare("SELECT count(*) AS n FROM users WHERE role='user'").get().n,
+    human_bids:db.prepare('SELECT count(*) AS n FROM bids WHERE is_bot=0').get().n,
+    bot_bids:db.prepare('SELECT count(*) AS n FROM bids WHERE is_bot=1').get().n}
+}));
+app.post('/api/admin/products',guard(true),withError((req,res)=>{
+  const name=string(req.body?.name,100,'Produto');
+  const description=String(req.body?.description||'').trim().slice(0,1000);
+  const image=String(req.body?.image_url||'').trim();
+  if(image && (!/^https:\/\//.test(image) || image.length>700)) return res.status(400).json({error:'Use uma URL HTTPS de imagem (até 700 caracteres).'});
+  const cents=integer(req.body?.retail_price_cents,0,1000000000,'Preço de referência');
+  const r=db.prepare('INSERT INTO products (name,description,image_url,retail_price_cents,created_at) VALUES (?,?,?,?,?)').run(name,description,image,cents,Date.now());
+  res.status(201).json({product:db.prepare('SELECT * FROM products WHERE id=?').get(r.lastInsertRowid)});
+}));
+app.post('/api/admin/auctions',guard(true),withError((req,res)=>{
+  const p=integer(req.body?.product_id,1,100000000,'Produto');
+  if(!db.prepare('SELECT id FROM products WHERE id=?').get(p)) return res.status(404).json({error:'Produto não encontrado.'});
+  const countdown=integer(req.body?.countdown_seconds,5,180,'Contagem');
+  const increment=integer(req.body?.increment_cents,1,10000,'Incremento');
+  const bidCost=integer(req.body?.bid_cost_credits,1,1000,'Custo de ficha');
+  const max=integer(req.body?.max_total_bids,1,1000000,'Máximo de lances');
+  const r=db.prepare(`INSERT INTO auctions (product_id,countdown_seconds,increment_cents,bid_cost_credits,max_total_bids,created_at)
+    VALUES (?,?,?,?,?,?)`).run(p,countdown,increment,bidCost,max,Date.now());
+  res.status(201).json({auction:getAuction(r.lastInsertRowid)});
+}));
+app.patch('/api/admin/auctions/:id/bots',guard(true),withError((req,res)=>{
+  const id=integer(Number(req.params.id),1,100000000,'Leilão');
+  const a=getAuction(id,false);
+  if(!a) return res.status(404).json({error:'Leilão não encontrado.'});
+  if(!['draft','live'].includes(a.status)) return res.status(409).json({error:'Leilão encerrado.'});
+  const enabled=req.body?.bot_enabled;
+  if(typeof enabled!=='boolean') return res.status(400).json({error:'bot_enabled deve ser verdadeiro ou falso.'});
+  const count=integer(req.body?.bot_count,1,20,'Quantidade de robôs');
+  const interval=integer(req.body?.bot_interval_seconds,3,120,'Intervalo entre robôs');
+  const maxBids=integer(req.body?.bot_max_bids,0,500,'Limite de lances automáticos');
+  const maxPrice=integer(req.body?.bot_max_price_cents,0,10000000,'Teto automático');
+  db.prepare(`UPDATE auctions SET bot_enabled=?,bot_count=?,bot_interval_seconds=?,bot_max_bids=?,bot_max_price_cents=? WHERE id=?`)
+    .run(enabled?1:0,count,interval,maxBids,maxPrice,id);
+  broadcast(id);
+  res.json({auction:getAuction(id)});
+}));
+app.post('/api/admin/auctions/:id/start',guard(true),withError((req,res)=>{
+  const a=startAuction(integer(Number(req.params.id),1,100000000,'Leilão'));
+  broadcast(a.id);res.json({auction:a});
+}));
+app.post('/api/admin/auctions/:id/cancel',guard(true),withError((req,res)=>{
+  const id=integer(Number(req.params.id),1,100000000,'Leilão');
+  const a=getAuction(id,false);
+  if(!a) return res.status(404).json({error:'Leilão não encontrado.'});
+  if(!['draft','live'].includes(a.status)) return res.status(409).json({error:'Não é possível cancelar este leilão.'});
+  db.prepare("UPDATE auctions SET status='cancelled',bot_enabled=0,ends_at=NULL WHERE id=?").run(id);
+  // Fichas virtuais gastas por usuários são devolvidas em cancelamentos.
+  const refunds=db.prepare('SELECT user_id,SUM(cost_credits) amount FROM bids WHERE auction_id=? AND is_bot=0 GROUP BY user_id').all(id);
+  const refund=db.transaction(()=>{
+    for(const r of refunds) db.prepare('UPDATE users SET demo_credits=demo_credits+? WHERE id=?').run(r.amount,r.user_id);
+    db.prepare('UPDATE bids SET cost_credits=0 WHERE auction_id=? AND is_bot=0').run(id);
+  });refund();
+  broadcast(id);res.json({auction:getAuction(id)});
+}));
+app.get('/api/health',(_req,res)=>res.json({ok:true,mode:'demo'}));
+app.use((err,_req,res,_next)=>{
+  console.error('Request error:',err.message);
+  res.status(err.status||500).json({error:err.status ? err.message : 'Ocorreu um erro inesperado.'});
+});
+const dist=resolve(dirname(fileURLToPath(import.meta.url)),'../dist');
+if(existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get('*',(_req,res)=>res.sendFile(join(dist,'index.html')));
+}
+const lastBotTick=new Map();
+setInterval(()=>{
+  try {
+    endExpiredAuctions().forEach(broadcast);
+    const now=Date.now();
+    const list=db.prepare("SELECT * FROM auctions WHERE status='live' AND demo_mode=1 AND bot_enabled=1 AND bot_bids<bot_max_bids AND price_cents<bot_max_price_cents").all();
+    for(const a of list) {
+      const last=lastBotTick.get(a.id) || 0;
+      if(now-last < a.bot_interval_seconds*1000) continue;
+      lastBotTick.set(a.id,now);
+      // A execução automática só existe em leilões explicitamente marcados como DEMONSTRAÇÃO.
+      if(randomInt(100)<65) {
+        try {const result=botBid(a.id,`Robô ${String(randomInt(a.bot_count)+1).padStart(2,'0')}`);broadcast(result.id);} catch(e) { if(e.status!==409) throw e; }
+      }
+    }
+    if(randomInt(60)===0) {
+      db.prepare('DELETE FROM sessions WHERE expires_at<?').run(now);
+      for(const [key,events] of attempts) if(events.every(t=>t<now-60000)) attempts.delete(key);
+    }
+  } catch(e){console.error('Auction tick:',e);}
+},1000).unref();
+const port=Number(process.env.PORT||3001);
+server.listen(port,'0.0.0.0',()=>console.log(`Centavão API em http://localhost:${port}`));
