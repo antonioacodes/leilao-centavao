@@ -1,127 +1,209 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, BarChart3, CheckCircle2, CircleHelp, CloudOff, Coins, Download, Gift, ImagePlus, Link2, LoaderCircle, Pause, Play, Radio, RotateCcw, Save, ShieldCheck, Sparkles, Users, Wifi, WifiOff, Zap } from 'lucide-react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {ArrowLeft,ArrowUpRight,CheckCircle2,CloudOff,Download,Gift,ImagePlus,Link2,Pause,Play,Radio,RotateCcw,Save,ShieldCheck,Sparkles,Volume2,VolumeX,Wifi,WifiOff,Plus,Trash2} from 'lucide-react';
 import './live.css';
 
-const brl = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-const time = ms => {const s=Math.max(0,Math.ceil(ms/1000));return `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;};
-const relative = epoch => epoch ? new Date(epoch).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '';
-async function request(route, method='GET', body) {
-  const opts={method,credentials:'same-origin'};
+const brl=c=>(Number(c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const time=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');};
+const relative=epoch=>new Date(epoch).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const units=n=>Number(n||0).toLocaleString('pt-BR');
+const participants={a:'Participante A',b:'Participante B',c:'Participante C',d:'Participante D'};
+async function request(route,method='GET',body){
+  const opts={method,credentials:'same-origin',cache:'no-store'};
   if(body!==undefined){opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(body);}
-  const res=await fetch(`/api${route}`,opts);
-  const payload=await res.json().catch(()=>({}));
-  if(!res.ok) throw Error(payload.error||`Falha de comunicação (${res.status}).`);
+  const res=await fetch('/api'+route,opts),payload=await res.json().catch(()=>({}));
+  if(!res.ok)throw Object.assign(Error(payload.error||'Falha de comunicação ('+res.status+').'),{status:res.status});
   return payload;
 }
 function useStream(refresh){
   useEffect(()=>{
-    let sock,active=true,timer,backoff=1500;
+    let sock,active=true,retry,scheduled,backoff=1200;
+    const queue=()=>{if(!scheduled)scheduled=setTimeout(()=>{scheduled=null;if(active)refresh();},100);};
     const connect=()=>{
       if(!active)return;
-      const proto=window.location.protocol==='https:'?'wss':'ws';
-      sock=new WebSocket(`${proto}://${window.location.host}/ws`);
-      sock.onopen=()=>{backoff=1500;};
-      sock.onmessage=event=>{try{const msg=JSON.parse(event.data);if(msg.type?.startsWith('tiktok_')||msg.type?.startsWith('live_'))refresh();}catch{}};
-      sock.onclose=()=>{if(active){timer=setTimeout(connect,backoff);backoff=Math.min(backoff*1.8,15000);}};
+      sock=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws');
+      sock.onopen=()=>{backoff=1200;queue();};
+      sock.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type?.startsWith('tiktok_')||m.type?.startsWith('live_'))queue();}catch{}};
+      sock.onclose=()=>{if(active){retry=setTimeout(connect,backoff);backoff=Math.min(backoff*1.8,15000);}};
     };
-    connect();return()=>{active=false;clearTimeout(timer);sock?.close();};
+    connect();return()=>{active=false;clearTimeout(retry);clearTimeout(scheduled);sock?.close();};
   },[refresh]);
 }
-function Avatar({event, size='medium'}){
-  return event?.avatar_url ? <img className={`stream-avatar ${size}`} src={event.avatar_url} alt="" referrerPolicy="no-referrer" onError={e=>e.currentTarget.style.visibility='hidden'}/>
-    : <span className={`stream-avatar fallback ${size}`}>{(event?.viewer_name||'V').slice(0,1).toUpperCase()}</span>;
+function useRefresh(load,onError){
+  const busy=useRef(false),pending=useRef(false),alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  return useCallback(async()=>{
+    if(busy.current){pending.current=true;return;}
+    busy.current=true;
+    try{do{pending.current=false;await load();}while(pending.current&&alive.current);}
+    catch(e){if(alive.current)onError(e);}
+    finally{busy.current=false;}
+  },[load,onError]);
 }
-function ProductImage({src,alt}){return src?<img className="stream-product-image" src={src} alt={alt||'Produto'} referrerPolicy="no-referrer"/>:<div className="stream-product-placeholder"><Gift size={66}/><span>FOTO DO PRODUTO</span></div>;}
-function StreamHistory({events,limit=7}){
-  return <div className="stream-history-list">{events.slice(0,limit).map(e=><div className="stream-event" key={e.id}>
-    <Avatar event={e} size="small"/>
-    <div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.gift_name} ×{e.quantity} · {relative(e.created_at)}{e.source==='demo'&&e.demo_price_cents!=null?` · ${brl(e.demo_price_cents)}`:''}</span></div>
-    <b className={`stream-event-tag ${e.source==='demo'?'tag-demo':''}`}>{e.source==='demo'?'TESTE':'TIKTOK'}</b>
-  </div>)}{!events.length&&<p className="stream-empty">Nenhum evento recebido ainda.</p>}</div>;
+function Avatar({event}){
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>setFailed(false),[event?.avatar_url]);
+  return event?.avatar_url&&!failed?<img className="stream-avatar" src={event.avatar_url} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<span className="stream-avatar fallback">{(event?.viewer_name||'?').slice(0,1).toUpperCase()}</span>;
 }
-export function StreamCanvas({data,preview=false}){
+function History({events=[],demo=false,limit=6,compact=false}){
+  return <div className={'stream-history-list '+(compact?'history-compact':'')}>{events.slice(0,limit).map(e=><div className="stream-event" key={e.id}>
+    <Avatar event={e}/><div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.gift_name} ×{e.quantity}{compact?' · '+relative(e.created_at):''}</span></div>
+    <div className="stream-event-value"><b>{demo?(e.demo_bid_cents!=null?brl(e.demo_bid_cents):'−'+(e.demo_reduction_seconds||0)+'s'):(e.catalog_units?units(e.catalog_units):'—')}</b><small>{demo?(e.demo_bid_cents!=null?'lance demo':'abertura demo'):(e.catalog_units?'moedas':'sem valor')}</small></div>
+  </div>)}{!events.length&&<p className="stream-empty">{demo?'Aguardando eventos da demonstração.':'Aguardando presentes da LIVE.'}</p>}</div>;
+}
+function useGiftSound(event,enabled){
+  const context=useRef(null),previous=useRef(null),lastSound=useRef(0);
+  useEffect(()=>{
+    if(!enabled)return;
+    function unlock(){try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;context.current??=new Audio();context.current.resume().catch(()=>{});}catch{}}
+    unlock();window.addEventListener('pointerdown',unlock);
+    return()=>{window.removeEventListener('pointerdown',unlock);context.current?.close().catch(()=>{});context.current=null;};
+  },[enabled]);
+  useEffect(()=>{
+    const id=event?.id;
+    if(id==null){previous.current=null;return;}
+    const old=previous.current;previous.current=id;
+    if(!enabled||old==null||old===id||Date.now()-lastSound.current<350)return;
+    const c=context.current;if(!c||c.state!=='running')return;
+    lastSound.current=Date.now();
+    [660,880,1320].forEach((hz,i)=>{const o=c.createOscillator(),g=c.createGain(),t=c.currentTime+i*.075;o.type='sine';o.frequency.value=hz;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.045,t+.025);g.gain.exponentialRampToValueAtTime(.0001,t+.23);o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+.25);});
+  },[event?.id,enabled]);
+}
+export function StreamCanvas({data,preview=false,sound=false}){
   const [now,setNow]=useState(Date.now());
-  useEffect(()=>{const clock=setInterval(()=>setNow(Date.now()),150);return()=>clearInterval(clock);},[]);
-  const s=data?.settings||{};
-  const status=data?.status||{};
-  const events=data?.events||[];
-  const latest=events.find(x=>x.source==='tiktok');
-  const ranking=events.filter(x=>x.source==='tiktok').sort((a,b)=>(b.catalog_units||0)-(a.catalog_units||0)).slice(0,3);
-  const latestDemo=events.find(x=>x.source==='demo');
-  const remaining=s.demo_running&&s.demo_ends_at?Math.max(0,s.demo_ends_at-now):0;
-  return <div className={`stream-canvas ${preview?'stream-preview':''}`}>
-    <div className="stream-canvas-glow"/><div className="holiday-snow" aria-hidden="true">{Array.from({length:12},(_,i)=><i key={i} style={{left:`${i*9}%`,animationDelay:`-${i*1.3}s`}}>❄</i>)}</div>
-    <header className="stream-canvas-head"><span className="stream-brand"><Sparkles size={17} fill="currentColor"/> CENTAVÃO LIVE</span><span className={`stream-pill ${status.state==='connected'?'is-online':''}`}><i/> {status.state==='connected'?'TIKTOK ONLINE':'AGUARDANDO LIVE'}</span></header>
-    <div className="stream-product-card"><ProductImage src={s.product_image_url} alt={s.product_name}/></div>
-    <h1 className="stream-product-title">{s.product_name||'Configure seu produto no painel'}</h1>
-    <p className="stream-reference">{s.product_retail_price_cents!=null&&<>Valor de referência: {brl(s.product_retail_price_cents)}</>}</p>
-    <section className="stream-demo-box"><div className="stream-demo-top"><span>PLACAR DE DEMONSTRAÇÃO</span><ShieldCheck size={18}/></div><strong className="stream-demo-price">{brl(s.demo_price_cents)}</strong></section>
-    <section className="stream-clock"><div><span>TEMPO DA DEMONSTRAÇÃO</span><strong>{time(remaining)}</strong></div><div className="stream-clock-track"><i key={`${s.demo_ends_at}-${s.demo_running}`} style={{animationDuration:`${s.demo_seconds||15}s`,animationPlayState:s.demo_running?'running':'paused'}}/></div></section>
-    {latestDemo&&<div className="stream-last-demo"><Avatar event={latestDemo}/><span><small>ÚLTIMO EVENTO DE TESTE</small><strong key={latestDemo.id} className="holiday-pop">{latestDemo.viewer_name} lidera a demonstração!</strong></span><b>{brl(latestDemo.demo_price_cents)}</b></div>}
-    <section className="stream-gifts"><div className="stream-section-title"><span><Gift size={17}/> PRESENTES RECEBIDOS NA LIVE</span><small>{data?.stats?.gifts||0} presentes</small></div>
-      <StreamHistory events={events} limit={6}/>
-      {ranking.length>0&&<div className="holiday-ranking"><strong>🏆 Maiores presentes recentes</strong>{ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} ×{e.quantity}</b></div>)}</div>}
-    </section>
-    <footer className="stream-footer"><ShieldCheck size={14}/> Os presentes não compram lances, chances ou prêmios. Teste sem valor financeiro.</footer>
+  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(t);},[]);
+  const s=data?.settings||{},status=data?.status||{},demo=data?.mode==='demo',events=data?.events||[];
+  const latest=events[0],leader=data?.leader,online=status.state==='connected';
+  useGiftSound(latest,sound&&!preview);
+  const serverNow=now+((data?.server_now||now)-(data?.received_at||data?.server_now||now));
+  const end=demo?s.demo_ends_at:s.live_open_at;
+  const remaining=!demo&&!online?0:demo&&!s.demo_running?(s.demo_remaining_ms||0):Math.max(0,(end||0)-serverNow);
+  const phase=demo?s.demo_phase:'opening';
+  const duration=demo&&phase==='bidding'?(s.demo_seconds||15)*1000:300000;
+  const clockLabel=demo?({idle:'Rodada pronta',opening:'Abertura',bidding:'Tempo restante',ended:'Rodada encerrada'}[phase]||'Rodada pronta'):(online?(remaining>0?'A LIVE começa em':'Transmissão em andamento'):'Aguardando conexão');
+  return <div className={'stream-canvas '+(preview?'stream-preview ':'')+(demo?'mode-demo':'mode-real')}>
+    <div className="holiday-snow" aria-hidden="true">{Array.from({length:15},(_,i)=><i key={i} style={{left:((i*13)%100)+'%',animationDelay:(-i*1.1)+'s',animationDuration:(9+i%5)+'s'}}>❄</i>)}</div>
+    <div className="stream-hero">
+      {s.product_image_url?<img className="stream-hero-image" src={s.product_image_url} alt="" referrerPolicy="no-referrer"/>:<div className="stream-hero-empty"><Gift/></div>}
+      <div className="stream-hero-shade"/>
+      <header className="stream-canvas-head"><span className="stream-brand"><Sparkles/> CENTAVÃO LIVE</span><span className={'stream-pill '+(online?'is-online':'')}><i/>{demo?'DEMONSTRAÇÃO':online?'AO VIVO':'OFFLINE'}</span></header>
+      <h1 className="stream-product-title">{s.product_name||'Selecione um produto'}</h1>
+    </div>
+    <div className="stream-content">
+      <div className="stream-clock snow-card">
+        <div><span>{clockLabel}{demo&&!s.demo_running&&['opening','bidding'].includes(phase)?' · pausada':''}</span><strong>{demo||remaining>0?time(remaining):online?'LIVE':'—'}</strong></div>
+        {(demo||remaining>0)&&<div className="stream-clock-track"><i style={{width:Math.min(100,100*remaining/duration)+'%'}}/></div>}
+      </div>
+      {demo&&<div className="stream-demo-box snow-card"><div><small>Último lance · demonstração</small><strong className="stream-demo-price">{brl(s.demo_price_cents)}</strong></div><div className="stream-leader" key={leader?.id||'none'}>{leader?<strong>{leader.viewer_name} {phase==='ended'?'venceu a rodada':'lidera a rodada'}!</strong>:<span>Aguardando primeiro lance</span>}</div></div>}
+      <section className="stream-gifts snow-card"><div className="stream-section-title"><span><Gift/> {demo?'Histórico da rodada':'Presentes recebidos'}</span><small>{units(demo?data?.stats?.demo_events:data?.stats?.gifts)}</small></div>
+        <History events={events} demo={demo} limit={demo?5:6}/>
+      </section>
+      {!demo&&data?.ranking?.length>0&&<section className="holiday-ranking snow-card"><strong>Maiores presentes da sessão</strong>{data.ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} · {units(e.catalog_units)}</b></div>)}</section>}
+      <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Presentes são agradecimentos, não lances ou chances de ganhar.'}</footer>
+    </div>
   </div>;
 }
 export function LiveOverlay(){
-  const [data,setData]=useState(null),[error,setError]=useState('');
-  const refresh=useCallback(()=>request('/live/public').then(setData).catch(e=>setError(e.message)),[]);
-  useEffect(()=>{refresh();const timer=setInterval(refresh,7000);return()=>clearInterval(timer);},[refresh]);
+  const params=new URLSearchParams(location.search),demo=params.get('mode')==='demo';
+  const [data,setData]=useState(null),[error,setError]=useState(''),[sound,setSound]=useState(params.get('sound')==='1');
+  const load=useCallback(async()=>{const result=await request('/live/public'+(demo?'?mode=demo':''));setData({...result,received_at:Date.now()});setError('');},[demo]);
+  const onError=useCallback(e=>setError(e.message),[]);
+  const refresh=useRefresh(load,onError);
+  useEffect(()=>{refresh();const t=setInterval(refresh,5000);return()=>clearInterval(t);},[refresh]);
   useStream(refresh);
-  return <main className="stream-page">{error&&!data?<div className="stream-error">{error}</div>:<StreamCanvas data={data}/>}</main>;
+  return <main className="stream-page">{error&&!data?<div className="stream-error">{error}</div>:<StreamCanvas data={data||{mode:demo?'demo':'real'}} sound={sound}/>}
+    {error&&data&&<div className="stream-offline-alert">Reconectando…</div>}
+    {params.get('controls')==='1'&&<button className="sound-toggle" onClick={()=>setSound(v=>!v)} aria-label={sound?'Desativar som':'Ativar som'}>{sound?<Volume2/>:<VolumeX/>}</button>}
+  </main>;
+}
+const blankProduct={name:'',price:'',image_url:''};
+function RulesEditor({rules,onSave,busy}){
+  const [rows,setRows]=useState(null);
+  const edit=rows||rules;
+  const patch=(i,key,value)=>setRows(edit.map((r,n)=>n===i?{...r,[key]:value}:r));
+  return <><p className="stream-hint">Valores usados exclusivamente no simulador. As moedas são unidades de catálogo ilustrativas, não receita em reais.</p>
+  <div className="gift-rule-head"><span>Presente</span><span>Moedas</span><span>Lance ¢</span><span>− seg.</span><span/></div>
+  {edit.map((r,i)=><div className="gift-rule-row" key={i}>
+    <input aria-label={'Nome '+(i+1)} value={r.name} onChange={e=>patch(i,'name',e.target.value)}/>
+    {['units','bid_cents','reduction_seconds'].map((k,j)=><input key={k} aria-label={['Moedas','Lance centavos','Redução segundos'][j]+' '+(i+1)} type="number" min={k==='reduction_seconds'?0:1} value={r[k]} onChange={e=>patch(i,k,e.target.value)}/>)}
+    <button aria-label="Remover presente" disabled={busy||edit.length===1} onClick={()=>setRows(edit.filter((_,n)=>n!==i))}><Trash2 size={15}/></button></div>)}
+  <div className="stream-actions"><button disabled={busy||edit.length>=30} onClick={()=>setRows([...edit,{name:'',units:1,bid_cents:1,reduction_seconds:1}])}><Plus size={16}/> Adicionar</button><button className="gold" disabled={busy||!rows} onClick={async()=>{if(await onSave(edit))setRows(null);}}><Save size={16}/> Salvar tabela</button></div></>;
+}
+async function uploadImage(id,file){
+  if(!file)return;
+  if(file.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Use JPG, PNG ou WEBP de até 3 MB.');
+  const res=await fetch('/api/admin/products/'+id+'/image',{method:'POST',credentials:'same-origin',headers:{'Content-Type':file.type},body:file});
+  const obj=await res.json().catch(()=>({}));if(!res.ok)throw Error(obj.error||'Falha no envio de imagem.');
 }
 export function AdminLive(){
   const [data,setData]=useState(null),[forbidden,setForbidden]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState('');
-  const [form,setForm]=useState(null),[gift,setGift]=useState({viewer_name:'Maria_Demo',gift_name:'Rosa virtual 🌹',quantity:1,avatar_url:''});
-  const [upload,setUpload]=useState(null);
-  const formReady=useRef(false);
-  const refresh=useCallback(async()=>{
-    try {
-      const result=await request('/admin/live');setData(result);setError('');
-      if(!formReady.current){setForm({tiktok_username:result.settings.tiktok_username||'',product_id:result.settings.product_id||'',demo_seconds:result.settings.demo_seconds, demo_increment_cents:result.settings.demo_increment_cents});formReady.current=true;}
-    } catch(e){if(/401|403|restrito|Entre na sua conta/.test(e.message))setForbidden(true);else setError(e.message);}
-  },[]);
-  useEffect(()=>{refresh();const timer=setInterval(refresh,7000);return()=>clearInterval(timer);},[refresh]);
+  const [form,setForm]=useState(null),[gift,setGift]=useState({participant:'a',rule_id:'1',quantity:1}),[product,setProduct]=useState(blankProduct),[photo,setPhoto]=useState(null),[replacement,setReplacement]=useState(null),[previewDemo,setPreviewDemo]=useState(false);
+  const productFile=useRef(null),initialized=useRef(false);
+  const load=useCallback(async()=>{const r=await request('/admin/live');const received_at=Date.now();setData({...r,received_at,demo:{...r.demo,received_at}});if(!initialized.current){setForm({tiktok_username:r.settings.tiktok_username,product_id:r.settings.product_id||'',demo_seconds:r.settings.demo_seconds,demo_increment_cents:r.settings.demo_increment_cents});initialized.current=true;}},[]);
+  const onError=useCallback(e=>{if([401,403].includes(e.status))setForbidden(true);else setError(e.message);},[]);
+  const refresh=useRefresh(load,onError);
+  useEffect(()=>{refresh();const t=setInterval(refresh,5000);return()=>clearInterval(t);},[refresh]);
   useStream(refresh);
-  async function run(call,success){setBusy(true);setError('');try{await call();setNotice(success||'Alterações salvas.');await refresh();setTimeout(()=>setNotice(''),4200);}catch(e){setError(e.message);}finally{setBusy(false);}}
-  async function save(){await run(()=>request('/admin/live/config','PUT',{...form,product_id:form.product_id?Number(form.product_id):null,demo_seconds:Number(form.demo_seconds),demo_increment_cents:Number(form.demo_increment_cents)}),'Configurações aplicadas.');}
-  async function doUpload(){if(!upload||!form?.product_id)return;await run(async()=>{
-    if(upload.size>3*1024*1024)throw Error('Imagem excede 3 MB.');
-    const r=await fetch(`/api/admin/products/${form.product_id}/image`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':upload.type},body:upload});
-    const obj=await r.json().catch(()=>({}));if(!r.ok)throw Error(obj.error||'Falha no envio.');setUpload(null);
-  },'Imagem enviada.');}
-  if(forbidden)return <div className="stream-admin-auth"><ShieldCheck size={42}/><h1>Acesso restrito</h1><p>Faça login com a conta de administrador para controlar a transmissão.</p><Link to="/entrar">Entrar no Centavão</Link></div>;
-  const s=data?.settings||{},status=data?.status||{},stats=data?.stats||{},products=data?.products||[];
-  return <div className="stream-admin-shell"><header className="stream-admin-header"><div><Link className="stream-back" to="/admin"><ArrowLeft size={17}/> Voltar ao painel</Link><h1>Controle da transmissão</h1><p>Conecte o TikTok, acompanhe presentes e teste a tela ao vivo.</p></div><a href="/live" target="_blank" rel="noreferrer" className="stream-open">Abrir tela da live <ArrowUpRight size={18}/></a></header>
-  {notice&&<div className="stream-notice"><CheckCircle2 size={17}/>{notice}</div>}{error&&<div role="alert" className="stream-error">{error}</div>}
-  <div className="stream-admin-grid"><section className="stream-admin-preview"><div className="stream-subheading"><h2>Prévia da transmissão</h2><span>VERTICAL 9:16</span></div><StreamCanvas data={data} preview/></section>
-  <div className="stream-admin-controls">
-    <section className="stream-admin-card"><div className="stream-card-title"><Radio size={21}/><h2>Conexão TikTok LIVE</h2></div>
-      <div className={`stream-connection ${status.state==='connected'?'connected':''}`}><span>{status.state==='connected'?<Wifi size={21}/>:<WifiOff size={21}/>}</span><div><strong>{status.state==='connected'?'Conectado':status.state==='connecting'?'Conectando...':status.state==='reconnecting'?'Reconectando...':'Desconectado'}</strong><small>{status.username?`@${status.username}`:'Nenhum perfil conectado'} {status.room_id&&`· Sala ${status.room_id}`}</small></div></div>
-      <label>Usuário TikTok (sem @)<input value={form?.tiktok_username||''} onChange={e=>setForm(p=>({...p,tiktok_username:e.target.value}))} placeholder="meuperfil" maxLength={30}/></label>
-      <div className="stream-actions"><button disabled={busy||!form} onClick={save}><Save size={16}/> Salvar perfil e configurações</button><button disabled={busy||!s.tiktok_username} onClick={()=>run(()=>request('/admin/live/connect','POST'),'Conexão solicitada.')}><Link2 size={16}/> Conectar</button><button disabled={busy||!status.desired} onClick={()=>run(()=>request('/admin/live/disconnect','POST'),'Desconectado.')}><CloudOff size={16}/> Desconectar</button></div>
-      {status.error&&<p className="stream-warn">{status.error}</p>}
-      <p className="stream-hint">A LIVE precisa estar ativa no TikTok. A integração é não oficial e pode ficar indisponível; a reconexão é automática. Os presentes reais aparecem no histórico, mas não geram lances.</p>
-    </section>
-    <section className="stream-admin-card"><div className="stream-card-title"><BarChart3 size={21}/><h2>Eventos da transmissão</h2></div><div className="stream-stats"><div><Gift size={19}/><strong>{stats.gifts||0}</strong><small>Presentes observados</small></div><div><Users size={19}/><strong>{stats.viewers||0}</strong><small>Perfis únicos</small></div><div><Zap size={19}/><strong>{stats.demo_events||0}</strong><small>Eventos de teste</small></div></div></section>
-    <section className="stream-admin-card"><div className="stream-card-title"><Play size={21}/><h2>Simulador gratuito</h2></div><div className="stream-simulator-info"><ShieldCheck size={19}/><span>Os eventos simulados são identificados como TESTE. Nenhum presente real interfere neste placar.</span></div>
-      <div className="stream-actions"><button className="gold" disabled={busy} onClick={()=>run(()=>request('/admin/live/demo/start','POST'),'Teste iniciado.')}><Play size={17}/> Iniciar</button><button disabled={busy||!s.demo_running} onClick={()=>run(()=>request('/admin/live/demo/pause','POST'),'Teste pausado.')}><Pause size={17}/> Pausar</button><button disabled={busy} onClick={()=>run(()=>request('/admin/live/demo/reset','POST'),'Placar zerado.')}><RotateCcw size={17}/> Reiniciar</button></div>
-      <div className="stream-price-control"><span>Placar fictício</span><strong>{brl(s.demo_price_cents)}</strong><span>{s.demo_running?'Simulação iniciada':'Aguardando teste'}</span></div>
-      <label>Nome fictício do participante<input maxLength={60} value={gift.viewer_name} onChange={e=>setGift(g=>({...g,viewer_name:e.target.value}))}/></label>
-      <div className="stream-input-row"><label>Presente de teste<select value={gift.gift_name} onChange={e=>setGift(g=>({...g,gift_name:e.target.value}))}><option>Rosa virtual 🌹</option><option>Coração virtual 💛</option><option>Estrela virtual ⭐</option><option>Presente de teste 🎁</option></select></label><label>Quantidade<input type="number" min={1} max={100} value={gift.quantity} onChange={e=>setGift(g=>({...g,quantity:e.target.value}))}/></label></div>
-      <button className="stream-full gold" disabled={busy||!s.demo_running} onClick={()=>run(()=>request('/admin/live/demo/gift','POST',{...gift,quantity:Number(gift.quantity)}),'Presente de teste registrado.')}><Gift size={17}/> Simular presente gratuito</button>
-    </section>
-    <section className="stream-admin-card"><div className="stream-card-title"><ImagePlus size={21}/><h2>Configurar produto</h2></div>
-      <label>Produto cadastrado<select value={form?.product_id||''} onChange={e=>setForm(p=>({...p,product_id:e.target.value}))}><option value="">Selecione um produto</option>{products.map(x=><option key={x.id} value={x.id}>{x.name} · {brl(x.retail_price_cents)}</option>)}</select></label>
-      <div className="stream-input-row"><label>Tempo por evento (segundos)<input type="number" min={5} max={180} value={form?.demo_seconds??15} onChange={e=>setForm(p=>({...p,demo_seconds:e.target.value}))}/></label><label>Incremento fictício (centavos)<input type="number" min={1} max={10000} value={form?.demo_increment_cents??1} onChange={e=>setForm(p=>({...p,demo_increment_cents:e.target.value}))}/></label></div>
-      <button className="stream-full gold" disabled={busy||!form} onClick={save}><Save size={17}/> Aplicar configuração</button>
-      <label>Foto do produto (JPG, PNG ou WEBP · até 3 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setUpload(e.target.files?.[0]||null)}/></label><button className="stream-full" disabled={busy||!upload||!form?.product_id} onClick={doUpload}><ImagePlus size={17}/> Enviar foto selecionada</button>
-      <p className="stream-hint">Cadastre novos produtos na <Link to="/admin">administração principal</Link>. Alterar a configuração da LIVE interrompe a simulação em andamento.</p>
-    </section>
-    <section className="stream-admin-card"><div className="stream-card-title"><Gift size={21}/><h2>Histórico de presentes</h2><a className="stream-export" href="/api/admin/live/export.csv"><Download size={16}/> CSV</a></div><StreamHistory events={data?.events||[]} limit={35}/></section>
-    <div className="stream-admin-legal"><CircleHelp size={18}/><p><strong>Ambiente de transmissão e teste.</strong> Receber presentes não compra chances, ingressos ou lances para conquistar produtos. A integração não calcula receita líquida ou conversões financeiras.</p></div>
-  </div></div></div>;
+  async function run(fn,msg){setBusy(true);setError('');setNotice('');try{await fn();setNotice(msg);await refresh();return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}}
+  const saveForm=async (override={})=>{const f={...form,...override};await request('/admin/live/config','PUT',{...f,product_id:f.product_id?Number(f.product_id):null,demo_seconds:Number(f.demo_seconds),demo_increment_cents:Number(f.demo_increment_cents)});};
+  const save=()=>run(()=>saveForm(),'Configurações salvas.');
+  async function newProduct(){
+    await run(async()=>{
+      const price=Number(String(product.price||'0').replace(',','.'));
+      if(!Number.isFinite(price)||price<0)throw Error('Preço de referência inválido.');
+      if(photo&&(photo.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(photo.type)))throw Error('Use JPG, PNG ou WEBP de até 3 MB.');
+      const {product:p}=await request('/admin/products','POST',{name:product.name,retail_price_cents:Math.round(price*100),image_url:product.image_url});
+      setProduct(blankProduct);setPhoto(null);if(productFile.current)productFile.current.value='';
+      setForm(f=>({...f,product_id:p.id}));await saveForm({product_id:p.id});
+      if(photo)await uploadImage(p.id,photo);
+    },'Produto cadastrado e selecionado.');
+  }
+  if(forbidden)return <div className="stream-admin-auth"><ShieldCheck size={42}/><h1>Acesso restrito</h1><p>Entre com a conta de administrador.</p><Link to="/entrar">Entrar</Link></div>;
+  if(!data||!form)return <div className="stream-admin-auth">{error||'Carregando painel…'}</div>;
+  const s=data.settings,status=data.status,rules=data.rules||[],d=data.demo?.settings||{},stats=data.stats||{};
+  const selectedRule=rules.some(r=>String(r.id)===String(gift.rule_id))?gift.rule_id:rules[0]?.id;
+  const eventAction=(action,msg)=>run(()=>request('/admin/live/demo/'+action,'POST'),msg);
+  return <div className="stream-admin-shell">
+    <header className="stream-admin-header"><div><Link className="stream-back" to="/admin"><ArrowLeft size={17}/> Painel principal</Link><h1>Controle da LIVE</h1></div><a href="/live" target="_blank" rel="noreferrer" className="stream-open">Abrir overlay <ArrowUpRight size={18}/></a></header>
+    {notice&&<div className="stream-notice"><CheckCircle2 size={17}/>{notice}</div>}{error&&<div role="alert" className="stream-error">{error}</div>}
+    <div className="stream-admin-grid"><section className="stream-admin-preview">
+      <div className="stream-subheading"><h2>Prévia 9:16</h2><button className="preview-switch" onClick={()=>setPreviewDemo(v=>!v)}>{previewDemo?'Demonstração':'LIVE real'} ⇄</button></div>
+      <StreamCanvas data={previewDemo?data.demo:data} preview/>
+      <div className="preview-links"><a href="/live" target="_blank" rel="noreferrer">Tela limpa</a><a href="/live?sound=1" target="_blank" rel="noreferrer">Com som</a><a href="/live?mode=demo&controls=1" target="_blank" rel="noreferrer">Demonstração</a></div>
+    </section><div className="stream-admin-controls">
+      <section className="stream-admin-card"><div className="stream-card-title"><Radio/><h2>Conexão TikTok</h2></div>
+        <div className={'stream-connection '+(status.state==='connected'?'connected':'')}><span>{status.state==='connected'?<Wifi/>:<WifiOff/>}</span><div><strong>{({connected:'Conectado',connecting:'Conectando…',reconnecting:'Reconectando…',offline:'Aguardando LIVE'})[status.state]||'Desconectado'}</strong><small>{status.username?'@'+status.username:'Nenhum perfil'} {status.room_id?'· Sala '+status.room_id:''}</small></div></div>
+        <label>Perfil TikTok<input value={form.tiktok_username} onChange={e=>setForm(f=>({...f,tiktok_username:e.target.value}))} placeholder="@seuperfil" maxLength={31}/></label>
+        <div className="stream-actions"><button disabled={busy} onClick={()=>run(async()=>{await saveForm();await request('/admin/live/connect','POST');},'Conexão solicitada.')} className="gold"><Link2 size={16}/> Salvar e conectar</button><button disabled={busy||!status.desired} onClick={()=>run(()=>request('/admin/live/disconnect','POST'),'Desconectado.')}><CloudOff size={16}/> Desconectar</button></div>
+        {status.error&&<p className="stream-warn">{status.error}</p>}
+        <div className="stream-stats"><div><strong>{units(stats.gifts)}</strong><small>Presentes</small></div><div><strong>{units(stats.viewers)}</strong><small>Participantes</small></div><div><strong>{units(stats.catalog_units)}</strong><small>Unidades de catálogo</small></div></div>
+      </section>
+      <section className="stream-admin-card"><div className="stream-card-title"><ImagePlus/><h2>Produto da transmissão</h2></div>
+        <label>Selecionar produto<select value={form.product_id} onChange={e=>setForm(f=>({...f,product_id:e.target.value}))}><option value="">Nenhum</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
+        <button className="stream-full" disabled={busy} onClick={save}><Save size={16}/> Aplicar produto</button>
+        <label>Trocar imagem do produto selecionado<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setReplacement(e.target.files?.[0]||null)}/></label>
+        <button className="stream-full" disabled={busy||!replacement||!form.product_id} onClick={()=>run(async()=>{await uploadImage(form.product_id,replacement);setReplacement(null);},'Imagem atualizada.')}><ImagePlus size={16}/> Enviar foto</button>
+        <details className="quick-product"><summary><Plus size={17}/> Cadastrar novo produto</summary>
+          <label>Nome<input value={product.name} onChange={e=>setProduct(p=>({...p,name:e.target.value}))} maxLength={100}/></label>
+          <label>Preço de referência (R$)<input value={product.price} inputMode="decimal" onChange={e=>setProduct(p=>({...p,price:e.target.value}))} placeholder="0,00"/></label>
+          <label>Foto (JPG, PNG, WEBP até 3 MB)<input ref={productFile} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label>
+          <label>Ou endereço HTTPS da imagem<input value={product.image_url} onChange={e=>setProduct(p=>({...p,image_url:e.target.value}))} placeholder="https://"/></label>
+          <button className="stream-full gold" disabled={busy||!product.name.trim()} onClick={newProduct}><Plus size={16}/> Cadastrar e selecionar</button>
+        </details>
+      </section>
+      <section className="stream-admin-card"><div className="stream-card-title"><Play/><h2>Demonstração isolada</h2></div>
+        <p className="stream-hint">Abertura de 5 minutos. Presentes simulados reduzem o tempo e, na segunda fase, definem o último lance. Nenhum deles é publicado no overlay real.</p>
+        <label>Tempo após cada lance (segundos)<input type="number" min={5} max={180} value={form.demo_seconds} onChange={e=>setForm(f=>({...f,demo_seconds:e.target.value}))}/></label>
+        <button className="stream-full" disabled={busy} onClick={save}><Save size={16}/> Salvar tempo</button>
+        <div className="stream-actions"><button className="gold" disabled={busy||d.demo_running} onClick={()=>eventAction('start','Rodada iniciada ou retomada.')}><Play size={16}/> Iniciar / retomar</button><button disabled={busy||!d.demo_running} onClick={()=>eventAction('pause','Rodada pausada.')}><Pause size={16}/> Pausar</button><button disabled={busy} onClick={()=>eventAction('reset','Rodada reiniciada.')}><RotateCcw size={16}/> Zerar</button></div>
+        <label>Participante de demonstração<select value={gift.participant} onChange={e=>setGift(g=>({...g,participant:e.target.value}))}>{Object.entries(participants).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
+        <div className="stream-input-row"><label>Presente<select value={selectedRule??''} onChange={e=>setGift(g=>({...g,rule_id:e.target.value}))}>{rules.map(r=><option key={r.id} value={r.id}>{r.name} · {r.units}</option>)}</select></label><label>Quantidade<input type="number" min={1} max={100} value={gift.quantity} onChange={e=>setGift(g=>({...g,quantity:e.target.value}))}/></label></div>
+        <button className="stream-full gold" disabled={busy||!d.demo_running||!selectedRule} onClick={()=>run(()=>request('/admin/live/demo/gift','POST',{...gift,rule_id:Number(selectedRule),quantity:Number(gift.quantity)}),'Evento simulado enviado.')}><Gift size={17}/> Enviar presente de demonstração</button>
+        <button className="stream-full" onClick={()=>setPreviewDemo(true)}>Ver prévia da demonstração</button>
+      </section>
+      <section className="stream-admin-card"><div className="stream-card-title"><Gift/><h2>Tabela de presentes e lances demo</h2></div><RulesEditor rules={rules} busy={busy} onSave={rows=>run(()=>request('/admin/live/demo/rules','PUT',{rules:rows}),'Tabela atualizada.')}/></section>
+      <section className="stream-admin-card"><div className="stream-card-title"><Gift/><h2>Histórico real</h2><a className="stream-export" href="/api/admin/live/export.csv"><Download size={16}/> CSV</a></div><History events={data.events} limit={40} compact/></section>
+      <section className="stream-admin-card"><div className="stream-card-title"><Gift/><h2>Histórico demo</h2></div><History events={data.demo?.events} limit={40} demo compact/></section>
+    </div></div>
+  </div>;
 }

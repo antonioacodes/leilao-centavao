@@ -1,5 +1,5 @@
 import { normalizeGift } from './tiktok-events.js';
-import { recordTikTokGift, liveSettings } from './live-store.js';
+import { recordTikTokGift, liveSettings, startLiveRoom } from './live-store.js';
 
 // Serviço somente de leitura. Presentes reais NUNCA alteram preço, vencedor,
 // fichas ou cronômetro de leilão: o canal real e o simulador são isolados.
@@ -32,34 +32,36 @@ export function createTikTokService(emit) {
       });
       conn=instance;
       instance.on('gift', raw=>{
-        if(!wanted || token!==generation || status.state!=='connected')return;
+        if(!wanted || token!==generation || conn!==instance || status.state!=='connected')return;
         try {
-          const event=normalizeGift(raw,status.room_id);
+          const event=normalizeGift(raw,liveSettings().room_id);
           if(!event)return;
           const saved=recordTikTokGift(event);
           if(saved)emit({type:'tiktok_gift',event:saved});
         }catch(e){console.error('[TikTok] falha ao registrar presente:',e.message);}
       });
       instance.on('disconnected',()=>{
-        if(token!==generation||!wanted)return;
+        if(token!==generation||!wanted||conn!==instance)return;
         conn=null;
         set({state:'disconnected',room_id:'',error:'Conexão interrompida.'});
         retryLater(token);
       });
       instance.on('streamEnd',()=>{
-        if(token!==generation||!wanted)return;
+        if(token!==generation||!wanted||conn!==instance)return;
         set({state:'offline',room_id:'',error:'A transmissão terminou.'});
         conn=null;retryLater(token);
       });
       instance.on('error',err=>{
-        if(token!==generation||!wanted)return;
+        if(token!==generation||!wanted||conn!==instance)return;
         console.warn('[TikTok] evento de erro:',String(err?.message||err).slice(0,220));
         set({error:'Conexão TikTok apresentou instabilidade.'});
       });
       const room=await instance.connect();
       if(!wanted||token!==generation){await instance.disconnect().catch(()=>{});return;}
       failures=0;
-      set({state:'connected',room_id:String(room?.roomId||instance.roomId||''),error:'',next_retry_at:null});
+      const roomId=String(room?.roomId||instance.roomId||'');
+      startLiveRoom(roomId||('profile:'+handle));
+      set({state:'connected',room_id:roomId,error:'',next_retry_at:null});
     }catch(e){
       if(token!==generation||!wanted)return;
       conn=null;
@@ -86,3 +88,4 @@ export function createTikTokService(emit) {
     },
   };
 }
+

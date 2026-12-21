@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, bootstrap, passwordHash, checkPassword, newToken, tokenHash } from './db.js';
 import { getAuction, getAuctions, placeBid, botBid, endExpiredAuctions, startAuction, integer, string } from './auction.js';
-import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV } from './live-store.js';
+import { liveSettings, liveStats, liveEvents, liveProductList, addDemoGift, updateDemo, expireDemo, configureLive, exportEventsCSV, liveRanking, demoLeader, demoRules, saveDemoRules } from './live-store.js';
 import { createTikTokService } from './tiktok-service.js';
 
 bootstrap();
@@ -164,9 +164,20 @@ app.post('/api/admin/auctions/:id/cancel',guard(true),withError((req,res)=>{
 const uploadDir=resolve(process.env.UPLOAD_DIR||'./data/uploads');
 mkdirSync(uploadDir,{recursive:true});
 app.use('/uploads',express.static(uploadDir,{dotfiles:'deny',index:false,maxAge:'1d'}));
-const livePublic=()=>({settings:liveSettings(),status:tiktok.status(),stats:liveStats(),events:liveEvents(40)});
-app.get('/api/live/public',(_req,res)=>res.json(livePublic()));
-app.get('/api/admin/live',guard(true),(_req,res)=>res.json({...livePublic(),products:liveProductList()}));
+const livePublic=(mode='real')=>{
+  const s=liveSettings(),status=tiktok.status();
+  const product={product_id:s.product_id,product_name:s.product_name,product_image_url:s.product_image_url,product_retail_price_cents:s.product_retail_price_cents};
+  if(mode==='demo')return {mode:'demo',settings:{...product,demo_phase:s.demo_phase,demo_running:s.demo_running,demo_ends_at:s.demo_ends_at,demo_remaining_ms:s.demo_remaining_ms,demo_price_cents:s.demo_price_cents,demo_seconds:s.demo_seconds,demo_round:s.demo_round},events:liveEvents(40,'demo'),leader:demoLeader(),stats:{demo_events:liveStats().demo_events},server_now:Date.now()};
+  const stats=liveStats();
+  return {mode:'real',settings:{...product,live_open_at:s.live_open_at},status,stats:{gifts:stats.gifts,viewers:stats.viewers,catalog_units:stats.catalog_units},events:liveEvents(40),ranking:liveRanking(),server_now:Date.now()};
+};
+app.get('/api/live/public',(req,res)=>res.set('Cache-Control','no-store').json(livePublic(req.query.mode==='demo'?'demo':'real')));
+app.get('/api/admin/live',guard(true),(_req,res)=>res.set('Cache-Control','no-store').json({...livePublic(),settings:liveSettings(),demo:livePublic('demo'),rules:demoRules(),products:liveProductList()}));
+app.put('/api/admin/live/demo/rules',guard(true),withError((req,res)=>{
+  throttle(req,30);
+  const rules=saveDemoRules(req.body?.rules);
+  broadcastMessage({type:'live_state_updated'});res.json({rules});
+}));
 app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
   throttle(req,30);
   const raw=String(req.body?.tiktok_username||'').trim().replace(/^@/,'');
@@ -176,27 +187,25 @@ app.put('/api/admin/live/config',guard(true),withError(async(req,res)=>{
   const seconds=integer(Number(req.body?.demo_seconds),5,180,'Cronômetro');
   const increment=integer(Number(req.body?.demo_increment_cents),1,10000,'Incremento de demonstração');
   // Desconecta primeiro para evitar que eventos de outro perfil apareçam na mesma sessão.
-  await tiktok.stop();
+  if(raw!==liveSettings().tiktok_username)await tiktok.stop();
   configureLive({tiktok_username:raw,product_id:productId,demo_seconds:seconds,demo_increment_cents:increment});
   broadcastMessage({type:'live_state_updated'});
   res.json(livePublic());
 }));
 app.post('/api/admin/live/connect',guard(true),withError((req,res)=>{throttle(req,8);res.json({status:tiktok.start()});}));
 app.post('/api/admin/live/disconnect',guard(true),withError(async(req,res)=>res.json({status:await tiktok.stop()})));
-app.post('/api/admin/live/demo/:action',guard(true),withError((req,res)=>{
+app.post('/api/admin/live/demo/:action(start|pause|reset)',guard(true),withError((req,res)=>{
   const action=String(req.params.action);
   if(!['start','pause','reset'].includes(action))return res.status(400).json({error:'Ação inválida.'});
   const settings=updateDemo(action);broadcastMessage({type:'live_state_updated'});res.json({settings});
 }));
 app.post('/api/admin/live/demo/gift',guard(true),withError((req,res)=>{
   throttle(req,30);
-  const name=string(req.body?.viewer_name,60,'Participante fictício');
-  const giftName=string(req.body?.gift_name,60,'Presente simulado');
+  const participant=String(req.body?.participant||'');
+  const ruleId=integer(Number(req.body?.rule_id),1,30,'Presente');
   const quantity=integer(Number(req.body?.quantity),1,100,'Quantidade');
-  const avatar=String(req.body?.avatar_url||'').trim();
-  if(avatar&&!/^https:\/\/[^\s]+$/.test(avatar))return res.status(400).json({error:'Avatar deve usar HTTPS.'});
-  const event=addDemoGift({name,avatar,giftName,quantity});
-  broadcastMessage({type:'live_demo_event',event});res.status(201).json({event});
+  const event=addDemoGift({participant,ruleId,quantity});
+  broadcastMessage({type:'live_demo_event'});res.status(201).json({event});
 }));
 app.get('/api/admin/live/export.csv',guard(true),(req,res)=>{
   res.set('Content-Type','text/csv; charset=utf-8');
@@ -261,3 +270,4 @@ server.listen(port,'0.0.0.0',()=>{
   console.log(`Centavão API em http://localhost:${port}`);
   if(process.env.TIKTOK_AUTO_CONNECT==='1' && liveSettings().tiktok_username) tiktok.start();
 });
+

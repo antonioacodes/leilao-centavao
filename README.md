@@ -53,16 +53,16 @@ React + Vite + CSS responsivo, Node.js + Express + WebSocket (`ws`) e SQLite (`b
 
 ## Central TikTok LIVE — escuta de presentes, painel e overlay
 
-**Novas rotas:** `/admin/live` (admin de tela cheia) e `/live` (overlay 9:16 para OBS / TikTok LIVE Studio).
+**Rotas:** `/admin/live` (painel), `/live` (overlay real 9:16 para OBS / TikTok LIVE Studio) e `/live?mode=demo` (demonstração explicitamente identificada).
 
-**IMPORTANTE — separação obrigatória:** o conector observa presentes reais como eventos informativos. Esses presentes **não compram lances**, não reiniciam relógios, não modificam preços e não determinam vencedores. Um simulador **gratuito, explicitamente identificado** possui seu próprio cronômetro e placar fictício. Não há compra de fichas, sorteio ou entrega de produtos por presentes.
+**IMPORTANTE — separação obrigatória:** o conector observa presentes reais como eventos informativos. Esses presentes **não compram lances**, não alteram relógios, não modificam preços e não determinam vencedores. Um simulador **gratuito, explicitamente identificado** possui seu próprio cronômetro e placar fictício. Não há compra de fichas, sorteio ou entrega de produtos por presentes.
 
 ### Funcionalidades
 
 - Conecta a um perfil `@usuario` que **já esteja fazendo LIVE**; recebe nome/`@handle`, avatar, presente, quantidade e horário.
 - Histórico persistente em SQLite, proteção por chave única contra replay do mesmo presente; combos são contabilizados após o evento final (`repeatEnd`) para evitar duplicação.
 - Status de conexão, reconexão exponencial até 60 segundos, envio por WebSocket para overlay e painel e fallback por atualização periódica.
-- Placar fictício controlado pelo painel, simulação gratuita de presentes, cronômetro no servidor e identificação dos dados como teste.
+- Abertura de cinco minutos por sala real, sem aceleração por presentes; cronômetro persistente de demonstração, com regras próprias e eventos isolados. O simulador utiliza participantes genéricos; nenhum dado real pode ser reenviado como evento fictício.
 - Produto reutilizado do cadastro existente, upload de imagem JPG/PNG/WEBP até 3 MB e exportação CSV autenticada.
 - A identidade e os dados reais dos participantes aparecem no histórico **exclusivamente de presentes observados**, separados dos testes.
 
@@ -83,7 +83,13 @@ Mantenha `PORT=3015` no `.env` conforme seu servidor e `DATABASE_PATH=./data/auc
 
 Na configuração do CloudPanel, mantenha Nginx fazendo proxy para `127.0.0.1:3015`, inclusive as conexões WebSocket `/ws` (`Upgrade` e `Connection`). A rota `/live` é uma **página HTML**, não um WebSocket. Em ambiente de desenvolvimento, o Vite faz proxy de `/api` e `/ws`.
 
-Após atualizar, abra `/admin/live`, selecione um produto e salve seu nome TikTok, depois clique em **Conectar**. Caso não esteja ao vivo, o sistema informa indisponibilidade e tenta novamente. Abra `/live` como fonte de navegador no OBS com resolução **1080×1920**. Teste os controles `Iniciar`, `Simular presente gratuito` e `Pausar` antes de conectar a LIVE.
+Após atualizar:
+1. Abra `/admin/live`, selecione ou cadastre um produto (nome, foto, preço de referência opcional).
+2. Digite o perfil TikTok e clique em **Salvar e conectar**. Mesmo sem LIVE ativa, o conector tenta novamente automaticamente.
+3. Adicione `/live` como fonte de navegador com resolução **1080×1920**. O fundo natalino, a imagem HERO com degradê, a neve nas bordas dos painéis e o histórico cabem neste quadro. Para som use `/live?sound=1`; alguns navegadores/Live Studio exigem interação ou acesso ao áudio da fonte. Use `&controls=1` para exibir o botão de som durante ensaio.
+4. O cronômetro da LIVE começa quando a conexão com uma nova sala é estabelecida (cinco minutos; reconectar na mesma sala não reinicia). O histórico e os maiores presentes são daquela sala, enquanto o CSV preserva eventos antigos.
+5. Para testar uma rodada separada abra `/live?mode=demo`. Configure os presentes virtuais (moedas de catálogo ilustrativas, centavos por unidade e segundos de redução), salve a tabela, inicie a demonstração e pressione **Enviar presente de demonstração** com um participante genérico. Na abertura o presente reduz o tempo; após a abertura, o último evento aceito substitui o lance anterior, inclusive quando menor. Não há acumulação de lances nem prêmio. Pausar preserva o tempo e resetar inicia um histórico limpo.
+6. A migração do SQLite é aditiva; não apague `data/auction.db` nem `data/uploads`. Sessões anteriores à migração permanecem no CSV, mas não aparecem como eventos da nova sala. Faça backup do banco antes da atualização.
 
 ### Compatibilidade e riscos
 
@@ -99,4 +105,5 @@ curl -sS http://127.0.0.1:3015/api/health
 pm2 logs leilao-centavao --lines 80
 ```
 
-Os testes unitários verificam a normalização dos presentes, o fechamento dos combos e chaves determinísticas de deduplicação; testes de conexão com TikTok e ensaios de longa duração dependem de uma LIVE real e **não** estão automatizados.
+Os testes verificam também as regras da abertura, a deduplicação no SQLite, o último lance menor, pausa, reset, preservação do relógio real e separação dos canais; testes de conexão com TikTok e ensaios de longa duração dependem de uma LIVE real e **não** estão automatizados.
+
