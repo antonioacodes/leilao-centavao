@@ -1,10 +1,11 @@
-import { normalizeGift, normalizeChatBid } from './tiktok-events.js';
+import { normalizeGift } from './tiktok-events.js';
+import { db } from './db.js';
 import { recordTikTokGift, liveSettings, startLiveRoom } from './live-store.js';
 
-import { recordChatBid, pauseChatRound, startChatRoundOnConnect } from './live-chat-auction.js';
+import { recordGiftInteraction, pauseChatRound, startChatRoundOnConnect } from './live-chat-auction.js';
 
-// Serviço somente de leitura. Presentes reais NUNCA alteram preço, vencedor,
-// fichas ou cronômetro de leilão: o canal real e o simulador são isolados.
+// Presentes únicos atualizam a dinâmica visual ilustrativa e o relógio da LIVE.
+// Não são compra, arremate nem direito a produto; demo e leilões pagos são isolados.
 export function createTikTokService(emit) {
   let conn=null, generation=0, wanted=false, retry=null, failures=0;
   let status={state:'disconnected',username:'',room_id:'',error:'',next_retry_at:null};
@@ -38,16 +39,13 @@ export function createTikTokService(emit) {
         try {
           const event=normalizeGift(raw,liveSettings().room_id);
           if(!event)return;
-          const saved=recordTikTokGift(event);
+          const saved=db.transaction(()=>{
+            const gift=recordTikTokGift(event);
+            if(gift)recordGiftInteraction(gift);
+            return gift;
+          })();
           if(saved)emit({type:'tiktok_gift',event:saved});
         }catch(e){console.error('[TikTok] falha ao registrar presente:',e.message);}
-      });
-      instance.on('chat', raw=>{
-        if(!wanted || token!==generation || conn!==instance || status.state!=='connected')return;
-        try {
-          const event=normalizeChatBid(raw,status.room_id);
-          if(event&&recordChatBid(event))emit({type:'live_chat_bid'});
-        }catch(e){console.error('[TikTok] falha ao registrar lance livre:',e.message);}
       });
       instance.on('disconnected',()=>{
         if(token!==generation||!wanted||conn!==instance)return;

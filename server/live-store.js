@@ -48,6 +48,9 @@ addColumn('live_events','room_id',"TEXT NOT NULL DEFAULT ''");
 addColumn('live_events','demo_round','INTEGER NOT NULL DEFAULT 0');
 addColumn('live_events','demo_bid_cents','INTEGER');
 addColumn('live_events','demo_reduction_seconds','INTEGER');
+addColumn('live_events','interaction_cents','INTEGER');
+addColumn('live_events','interaction_seconds','INTEGER');
+addColumn('live_events','interaction_phase','TEXT');
 // Older versions had no phase; stop only legacy in-progress rounds.
 db.exec("UPDATE live_settings SET demo_running=0,demo_ends_at=NULL WHERE demo_phase='idle' AND demo_running=1");
 db.exec(`
@@ -64,6 +67,7 @@ db.exec(`
   INSERT OR IGNORE INTO demo_gift_rules SELECT * FROM (SELECT 1 id,'Rosa virtual' name,1 units,1 bid_cents,1 reduction_seconds UNION ALL SELECT 2,'Coração virtual',10,10,5 UNION ALL SELECT 3,'Estrela virtual',100,100,20 UNION ALL SELECT 4,'Presente virtual',300,300,60) WHERE NOT EXISTS (SELECT 1 FROM demo_gift_rules);
 
 `);
+addColumn('gift_illustration_rules','seconds','INTEGER NOT NULL DEFAULT 1');
 import { DEMO_PARTICIPANTS, advanceDemo, demoGiftOutcome, validateRules } from './live-round.js';
 
 export function liveSettings() {
@@ -92,21 +96,21 @@ export function setGiftIllustrativeRate(value) {
   return liveStats();
 }
 export function giftIllustrationRules() {
-  return db.prepare('SELECT coins,value_cents FROM gift_illustration_rules ORDER BY coins').all();
+  return db.prepare('SELECT coins,value_cents,seconds FROM gift_illustration_rules ORDER BY coins').all();
 }
 export function saveGiftIllustrationRules(input) {
-  const invalid=()=>Object.assign(new Error('Cadastre até 100 valores únicos de moedas (1 a 1000000) e valores ilustrativos inteiros em centavos (0 a 1000000).'),{status:400});
+  const invalid=()=>Object.assign(new Error('Cadastre até 100 valores únicos de moedas, centavos ilustrativos (0 a 1000000) e segundos (0 a 300) por presente.'),{status:400});
   if(!Array.isArray(input)||input.length>100)throw invalid();
   const seen=new Set();
   for(const row of input){
     if(!row||!Number.isSafeInteger(row.coins)||row.coins<1||row.coins>1000000||
-      !Number.isSafeInteger(row.value_cents)||row.value_cents<0||row.value_cents>1000000||seen.has(row.coins))throw invalid();
+      !Number.isSafeInteger(row.value_cents)||row.value_cents<0||row.value_cents>1000000||!Number.isSafeInteger(row.seconds??1)|| (row.seconds??1)<0 || (row.seconds??1)>300 ||seen.has(row.coins))throw invalid();
     seen.add(row.coins);
   }
   db.transaction(()=>{
     db.prepare('DELETE FROM gift_illustration_rules').run();
-    const insert=db.prepare('INSERT INTO gift_illustration_rules(coins,value_cents) VALUES (?,?)');
-    for(const rule of input)insert.run(rule.coins,rule.value_cents);
+    const insert=db.prepare('INSERT INTO gift_illustration_rules(coins,value_cents,seconds) VALUES (?,?,?)');
+    for(const rule of input)insert.run(rule.coins,rule.value_cents,rule.seconds??1);
   })();
   return giftIllustrationRules();
 }

@@ -161,8 +161,8 @@ app.post('/api/admin/auctions/:id/cancel',guard(true),withError((req,res)=>{
   });refund();
   broadcast(id);res.json({auction:getAuction(id)});
 }));
-// Central da transmissão: presentes reais são mostrados apenas como eventos.
-// Apenas comentários com !lance são aceitos no placar de lances gratuitos; presentes não o alteram.
+// Central da transmissão: presentes reais atualizam apenas o placar ilustrativo
+// e o relógio; nenhuma participação concede direito ao produto.
 const uploadDir=resolve(process.env.UPLOAD_DIR||'./data/uploads');
 mkdirSync(uploadDir,{recursive:true});
 app.use('/uploads',express.static(uploadDir,{dotfiles:'deny',index:false,maxAge:'1d'}));
