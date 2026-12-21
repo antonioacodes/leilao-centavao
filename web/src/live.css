@@ -108,3 +108,11 @@
 .live-auction-command strong{font-size:4cqw;color:#ffe092}
 .stream-canvas.mode-real .holiday-ranking{font-size:2.7cqw;padding-top:3.2cqw;padding-bottom:1.7cqw;gap:.5cqw}
 .stream-canvas.mode-real .stream-section-title small{font-size:2.4cqw;white-space:nowrap}
+
+/* Gift amount is visually independent from the offer and explicitly illustrative. */
+.live-gift-illustration{display:flex;align-items:center;justify-content:space-between;gap:1.5cqw;flex:none;padding:1.5cqw 1.6cqw;border:1px solid #d4e7cc45;border-radius:1.6cqw;background:#0c241b}
+.live-gift-illustration>div{display:flex;flex-direction:column;min-width:0;gap:.5cqw}
+.live-gift-illustration strong{font-size:3.05cqw;line-height:1.12;color:#e4f4df}
+.live-gift-illustration small{font-size:2.35cqw;line-height:1.15;color:#c3d9c3}
+.live-gift-illustration>b{font-size:4.5cqw;color:#e0f2cf;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stream-canvas.mode-real .stream-footer{font-size:2.6cqw;line-height:1.2}

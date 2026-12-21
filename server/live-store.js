@@ -40,6 +40,7 @@ function addColumn(table, column, definition) {
 }
 addColumn('live_settings','room_id',"TEXT NOT NULL DEFAULT ''");
 addColumn('live_settings','live_open_at','INTEGER');
+addColumn('live_settings','gift_illustrative_cents_per_unit','INTEGER NOT NULL DEFAULT 1');
 addColumn('live_settings','demo_phase',"TEXT NOT NULL DEFAULT 'idle'");
 addColumn('live_settings','demo_round','INTEGER NOT NULL DEFAULT 0');
 addColumn('live_settings','demo_remaining_ms','INTEGER');
@@ -71,9 +72,16 @@ export function startLiveRoom(roomId) {
   db.prepare('UPDATE live_settings SET room_id=?,live_open_at=? WHERE id=1').run(roomId,Date.now()+300000);
 }
 export function liveStats() {
-  const {room_id,demo_round}=liveSettings();
+  const {room_id,demo_round,gift_illustrative_cents_per_unit}=liveSettings();
   const real=db.prepare("SELECT coalesce(sum(quantity),0) gifts,count(DISTINCT viewer_id) viewers,coalesce(sum(catalog_units),0) catalog_units FROM live_events WHERE source='tiktok' AND room_id=? AND room_id<>''").get(room_id);
-  return {...real,demo_events:db.prepare("SELECT count(*) n FROM live_events WHERE source='demo' AND demo_round=? AND demo_round>0").get(demo_round).n};
+  const total=real.catalog_units*gift_illustrative_cents_per_unit;
+  return {...real,gift_illustrative_cents_per_unit,gift_illustrative_cents:Number.isSafeInteger(total)?total:null,demo_events:db.prepare("SELECT count(*) n FROM live_events WHERE source='demo' AND demo_round=? AND demo_round>0").get(demo_round).n};
+}
+export function setGiftIllustrativeRate(value) {
+  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0||value>10000)
+    throw Object.assign(new Error('Informe de 0 a 10000 centavos ilustrativos por unidade.'),{status:400});
+  db.prepare('UPDATE live_settings SET gift_illustrative_cents_per_unit=? WHERE id=1').run(value);
+  return liveStats();
 }
 export function liveEvents(limit=30, source='tiktok') {
   const s=liveSettings();

@@ -102,7 +102,7 @@ export function StreamCanvas({data,preview=false,sound=false}){
       </div>
       <div className="stream-demo-box snow-card"><div><small>Valor atual · demonstração</small><strong className="stream-demo-price">{brl(price)}</strong></div><div className="stream-leader" key={leader?.id||'none'}>{leader?<strong>{leader.viewer_name} {phase==='ended'?'venceu a demonstração':'lidera a demonstração'}!</strong>:<span>{phase==='opening'?'Lances após a abertura':phase==='ended'?'Encerrada sem lances':'Aguardando primeiro lance'}</span>}</div></div></>:<section className="live-auction-card snow-card">
         <div className="live-auction-metrics">
-          <div><small>VALOR DA OFERTA</small><strong className="live-auction-price">{brl(price)}</strong></div>
+          <div><small>OFERTA ILUSTRATIVA</small><strong className="live-auction-price">{brl(price)}</strong></div>
           <div className="live-auction-timer"><small>{clockLabel}</small><strong>{time(remaining)}</strong></div>
         </div>
         <div className="stream-clock-track"><i style={{width:Math.min(100,100*remaining/duration)+'%'}}/></div>
@@ -110,10 +110,11 @@ export function StreamCanvas({data,preview=false,sound=false}){
         <div className="live-auction-command">{canBid?<><strong>!lance</strong><span>Digite no chat · grátis</span></>:<span>{phase==='opening'?'Lances gratuitos após a abertura':phase==='paused'?'Aguardando retomada':phase==='ended'?'Ofertas encerradas':phase==='cancelled'?'Sem lances nesta rodada':'Aguardando início da rodada'}</span>}</div>
       </section>}
       <section className="stream-gifts snow-card"><div className="stream-section-title"><span><Gift/> {demo?'Histórico da rodada':'Lances e presentes'}</span><small>{demo?units(data?.stats?.demo_events):units(auction.bid_count)+' lances · '+units(data?.stats?.gifts)+' presentes'}</small></div>
+        {!demo&&<div className="live-gift-illustration"><div><strong>Presentes · valor ilustrativo</strong><small>Conversão informativa, não é receita nem lance.</small></div><b>{data?.stats?.gift_illustrative_cents==null?'—':brl(data.stats.gift_illustrative_cents)}</b></div>}
         {demo?<History events={events} demo limit={5}/>:<div className="stream-history-list">{realHistory.map(e=><div className="stream-event" key={e.kind+':'+e.id}><Avatar event={e}/><div className="stream-event-text"><strong>{e.viewer_name}</strong><span>{e.kind==='bid'?'Lance gratuito · !lance':e.gift_name+' ×'+e.quantity+' · presente'}</span></div><div className="stream-event-value"><b>{e.kind==='bid'?brl(e.price_cents):units(e.catalog_units)}</b><small>{e.kind==='bid'?'+'+brl(e.increment_cents):'moedas'}</small></div></div>)}{!realHistory.length&&<p className="stream-empty">Aguardando lances e presentes da LIVE.</p>}</div>}
       </section>
       {!demo&&data?.ranking?.length>0&&<section className="holiday-ranking snow-card"><strong>Maiores presentes da sessão</strong>{data.ranking.map((e,i)=><div key={e.id}><span>{i+1}. {e.viewer_name}</span><b>{e.gift_name} · {units(e.catalog_units)}</b></div>)}</section>}
-      <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Lances gratuitos e não vinculantes. Presentes não alteram a oferta nem dão direito ao produto.'}</footer>
+      <footer className="stream-footer"><ShieldCheck/> {demo?'Demonstração • sem prêmio ou valor financeiro.':'Valores apenas ilustrativos. Lances gratuitos e não vinculantes; presentes não alteram a oferta nem dão direito ao produto.'}</footer>
     </div>
   </div>;
 }
@@ -153,6 +154,7 @@ export function AdminLive(){
   const [data,setData]=useState(null),[forbidden,setForbidden]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState('');
   const [form,setForm]=useState(null),[gift,setGift]=useState({participant:'a',rule_id:'1',quantity:1}),[product,setProduct]=useState(blankProduct),[photo,setPhoto]=useState(null),[replacement,setReplacement]=useState(null),[previewDemo,setPreviewDemo]=useState(false);
   const [chatConfig,setChatConfig]=useState({initial_cents:0,increment_cents:1,seconds:15,max_bids:1000});
+  const [giftRate,setGiftRate]=useState(null);
   const productFile=useRef(null),initialized=useRef(false);
   const load=useCallback(async()=>{const r=await request('/admin/live');const received_at=Date.now();setData({...r,received_at,demo:{...r.demo,received_at}});if(!initialized.current){setForm({tiktok_username:r.settings.tiktok_username,product_id:r.settings.product_id||'',demo_seconds:r.settings.demo_seconds,demo_increment_cents:r.settings.demo_increment_cents});initialized.current=true;}},[]);
   const onError=useCallback(e=>{if([401,403].includes(e.status))setForbidden(true);else setError(e.message);},[]);
@@ -194,6 +196,9 @@ export function AdminLive(){
         <div className="stream-actions"><button disabled={busy} onClick={()=>run(async()=>{await saveForm();await request('/admin/live/connect','POST');},'Conexão solicitada.')} className="gold"><Link2 size={16}/> Salvar e conectar</button><button disabled={busy||!status.desired} onClick={()=>run(()=>request('/admin/live/disconnect','POST'),'Desconectado.')}><CloudOff size={16}/> Desconectar</button></div>
         {status.error&&<p className="stream-warn">{status.error}</p>}
         <div className="stream-stats"><div><strong>{units(stats.gifts)}</strong><small>Presentes</small></div><div><strong>{units(stats.viewers)}</strong><small>Participantes</small></div><div><strong>{units(stats.catalog_units)}</strong><small>Unidades de catálogo</small></div></div>
+        <label>Valor ilustrativo dos presentes (centavos por unidade de catálogo)<input type="number" min={0} max={10000} step={1} value={giftRate??stats.gift_illustrative_cents_per_unit??1} onChange={e=>setGiftRate(e.target.value)}/></label>
+        <p className="stream-hint">Total ilustrativo: <strong>{stats.gift_illustrative_cents==null?'—':brl(stats.gift_illustrative_cents)}</strong>. Conversão manual, não representa a receita do TikTok. Alterar a taxa recalcula os presentes da sala; não interfere no valor, tempo ou último lance.</p>
+        <button className="stream-full" disabled={busy||giftRate===null||giftRate===''} onClick={async()=>{if(await run(()=>request('/admin/live/gift-illustration','PUT',{cents_per_unit:Number(giftRate)}),'Conversão ilustrativa atualizada.'))setGiftRate(null);}}><Save size={16}/> Salvar conversão ilustrativa</button>
       </section>
       <section className="stream-admin-card"><div className="stream-card-title"><ImagePlus/><h2>Produto da transmissão</h2></div>
         <label>Selecionar produto<select value={form.product_id} onChange={e=>setForm(f=>({...f,product_id:e.target.value}))}><option value="">Nenhum</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
