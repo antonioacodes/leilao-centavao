@@ -88,7 +88,7 @@ Após atualizar:
 2. Digite o perfil TikTok e clique em **Salvar e conectar**. Mesmo sem LIVE ativa, o conector tenta novamente automaticamente.
 3. Adicione `/live` como fonte de navegador com resolução **1080×1920**. O fundo natalino, a imagem HERO com degradê, a neve nas bordas dos painéis e o histórico cabem neste quadro. Para som use `/live?sound=1`; alguns navegadores/Live Studio exigem interação ou acesso ao áudio da fonte. Use `&controls=1` para exibir o botão de som durante ensaio.
 4. O cronômetro da LIVE começa quando a conexão com uma nova sala é estabelecida (cinco minutos; reconectar na mesma sala não reinicia). O histórico e os maiores presentes são daquela sala, enquanto o CSV preserva eventos antigos.
-5. Para testar uma rodada separada abra `/live?mode=demo`. Configure os presentes virtuais (moedas de catálogo ilustrativas, centavos por unidade e segundos de redução), salve a tabela, inicie a demonstração e pressione **Enviar presente de demonstração** com um participante genérico. Na abertura o presente reduz o tempo; após a abertura, o último evento aceito substitui o lance anterior, inclusive quando menor. Não há acumulação de lances nem prêmio. Pausar preserva o tempo e resetar inicia um histórico limpo.
+5. Para testar uma rodada separada abra `/live?mode=demo`. Configure os presentes virtuais (moedas de catálogo ilustrativas, centavos por unidade e segundos de redução), salve a tabela, inicie a demonstração e pressione **Enviar presente de demonstração** com um participante genérico. Na abertura o presente reduz o tempo; após a abertura, o valor fictício aumenta pelo incremento configurado e o prazo recebe os segundos configurados uma vez por evento aceito (até 5 minutos restantes). O último evento assume a liderança, mesmo se o incremento for menor que o anterior. Não há prêmio. O overlay demonstração exibe o total em R$ e o incremento por evento; o overlay de presentes reais continua informativo. Ao atualizar de uma versão anterior, zere uma rodada antiga para iniciar a nova acumulação a partir de R$ 0,00. Pausar preserva o tempo e resetar inicia um histórico limpo.
 6. A migração do SQLite é aditiva; não apague `data/auction.db` nem `data/uploads`. Sessões anteriores à migração permanecem no CSV, mas não aparecem como eventos da nova sala. Faça backup do banco antes da atualização.
 
 ### Compatibilidade e riscos
@@ -105,5 +105,5 @@ curl -sS http://127.0.0.1:3015/api/health
 pm2 logs leilao-centavao --lines 80
 ```
 
-Os testes verificam também as regras da abertura, a deduplicação no SQLite, o último lance menor, pausa, reset, preservação do relógio real e separação dos canais; testes de conexão com TikTok e ensaios de longa duração dependem de uma LIVE real e **não** estão automatizados.
+Os testes verificam também as regras da abertura, a deduplicação no SQLite, acumulação, extensão limitada, liderança do último lance menor, pausa, reset, preservação do relógio real e separação dos canais; testes de conexão com TikTok e ensaios de longa duração dependem de uma LIVE real e **não** estão automatizados.
 

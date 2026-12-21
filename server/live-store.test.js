@@ -27,13 +27,20 @@ test('isolamento, deduplicação, reconexão, abertura, último lance e reset',(
     addDemoGift({participant:'b',ruleId:1,quantity:1});
     assert.equal(demoLeader().viewer_name,'Participante B');
     assert.equal(demoLeader().demo_bid_cents,1);
+    assert.equal(demoLeader().demo_price_cents,301);
+    assert.equal(liveSettings().demo_price_cents,301);
+    const deadline=liveSettings().demo_ends_at;
+    const giftAfterBid={...real,event_key:'room1:124:1'};
+    assert.ok(recordTikTokGift(giftAfterBid));
+    assert.equal(liveSettings().demo_price_cents,301);
+    assert.equal(liveSettings().demo_ends_at,deadline);
     assert.equal(liveEvents(40,'demo').length,3);
-    assert.equal(liveEvents().length,1);
+    assert.equal(liveEvents().length,2);
     updateDemo('pause');assert.ok(liveSettings().demo_remaining_ms>0);
     updateDemo('start');assert.equal(liveSettings().demo_phase,'bidding');
     updateDemo('reset');assert.equal(liveEvents(40,'demo').length,0);assert.equal(demoLeader(),null);
     startLiveRoom('room2');assert.equal(liveEvents().length,0);assert.equal(liveStats().gifts,0);
-    assert.equal(db.prepare("SELECT count(*) n FROM live_events WHERE source='tiktok'").get().n,1);
+    assert.equal(db.prepare("SELECT count(*) n FROM live_events WHERE source='tiktok'").get().n,2);
     assert.ok(demoRules().length>0);
     assert.equal(saveDemoRules([{name:'Virtual',units:7,bid_cents:5,reduction_seconds:2}]).length,1);
   } finally {db.close();rmSync(temp,{recursive:true,force:true});}

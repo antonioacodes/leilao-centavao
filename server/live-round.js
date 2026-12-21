@@ -34,7 +34,11 @@ export function demoGiftOutcome(s,rule,quantity,now) {
   }
   if(s.demo_phase!=='bidding')throw invalid('Rodada indisponível.',409);
   // The newest accepted simulated event is the leader, regardless of value.
-  // Price is per event, never accumulated.
+  // The fictitious auction price increases; the latest event identifies the demo leader.
   const bid=rule.bid_cents*quantity;
-  return {state:{...s,demo_price_cents:bid,demo_ends_at:now+s.demo_seconds*1000},bid,reduction:null};
+  const price=s.demo_price_cents+bid;
+  if(!Number.isSafeInteger(price)||price>1000000000)throw invalid('Limite de valor demonstrativo atingido.',409);
+  // Extend the existing deadline once per accepted virtual event, capped at 5 minutes remaining.
+  const end=Math.max(s.demo_ends_at,Math.min(s.demo_ends_at+s.demo_seconds*1000,now+300000));
+  return {state:{...s,demo_price_cents:price,demo_ends_at:end},bid,reduction:null};
 }

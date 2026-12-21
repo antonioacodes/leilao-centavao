@@ -85,3 +85,6 @@
 .stream-offline-alert{position:absolute;top:4px;left:50%;transform:translateX(-50%);padding:6px 10px;background:#713223;color:white;font-size:12px;border-radius:8px;z-index:5}
 .stream-admin-shell .stream-stats{margin:16px 0 0}
 @media(max-width:420px){.gift-rule-row,.gift-rule-head{grid-template-columns:minmax(75px,1.3fr) repeat(3,minmax(40px,.7fr)) 28px;gap:3px}.stream-admin-controls .gift-rule-row input{padding:7px 4px;font-size:11px}.stream-admin-controls .gift-rule-row button{padding:7px 3px}}
+
+/* Larger price and explicit demo layout. */
+.stream-canvas.mode-demo .stream-demo-price{font-size:8.5cqw;font-variant-numeric:tabular-nums;white-space:nowrap}.stream-canvas.mode-demo .stream-demo-box small{max-width:42%;line-height:1.2}.stream-canvas.mode-demo .stream-event-value small{font-variant-numeric:tabular-nums}
